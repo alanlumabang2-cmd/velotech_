@@ -1,0 +1,838 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AdminSettings,
+  CartItem,
+  Customer,
+  Order,
+  OrderStatus,
+  OrganizationId,
+  PaymentMethod,
+  PaymentStatus,
+  Product,
+  ProductReview,
+  ScreenId,
+  Supplier,
+  Transaction,
+  UserRole,
+} from '../types';
+import {
+  INITIAL_ADMIN_SETTINGS,
+  INITIAL_CUSTOMERS,
+  INITIAL_ORDERS,
+  INITIAL_PRODUCTS,
+  INITIAL_SUPPLIERS,
+  INITIAL_TRANSACTIONS,
+} from '../data/initialDatabase';
+
+const STORAGE_KEY = 'velotech_central_db_v2';
+
+interface PersistedState {
+  products: Product[];
+  suppliers: Supplier[];
+  customers: Customer[];
+  orders: Order[];
+  transactions: Transaction[];
+  cart: CartItem[];
+  adminSettings: AdminSettings;
+  activeCustomerId: string;
+}
+
+function loadInitialState(): PersistedState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.products)) {
+        return {
+          products: parsed.products,
+          suppliers: parsed.suppliers ?? INITIAL_SUPPLIERS,
+          customers: parsed.customers ?? INITIAL_CUSTOMERS,
+          orders: parsed.orders ?? INITIAL_ORDERS,
+          transactions: parsed.transactions ?? INITIAL_TRANSACTIONS,
+          cart: parsed.cart ?? [],
+          adminSettings: parsed.adminSettings ?? INITIAL_ADMIN_SETTINGS,
+          activeCustomerId: parsed.activeCustomerId ?? 'CUST-101',
+        };
+      }
+    }
+  } catch {
+    // fallback to seed database
+  }
+  return {
+    products: INITIAL_PRODUCTS,
+    suppliers: INITIAL_SUPPLIERS,
+    customers: INITIAL_CUSTOMERS,
+    orders: INITIAL_ORDERS,
+    transactions: INITIAL_TRANSACTIONS,
+    cart: [],
+    adminSettings: INITIAL_ADMIN_SETTINGS,
+    activeCustomerId: 'CUST-101',
+  };
+}
+
+type PendingAction =
+  | { type: 'add-to-cart'; productId: string; quantity: number; size?: string; color?: string }
+  | { type: 'buy-now'; productId: string; quantity: number; size?: string; color?: string }
+  | { type: 'navigate'; screen: ScreenId }
+  | null;
+
+interface StoreContextValue {
+  // Auth & Navigation
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  role: UserRole;
+  screen: ScreenId;
+  setScreen: (s: ScreenId) => void;
+  authMode: 'login' | 'signup';
+  setAuthMode: (m: 'login' | 'signup') => void;
+  openAuth: (mode: 'login' | 'signup') => void;
+  loginAs: (role: UserRole, customerId?: string) => void;
+  registerCustomer: (payload: {
+    name: string;
+    email: string;
+    phone: string;
+    address: string;
+    favoriteOrganization: OrganizationId;
+  }) => boolean;
+  logout: () => void;
+  showLogoutModal: boolean;
+  setShowLogoutModal: (v: boolean) => void;
+  pendingAuthMessage: string | null;
+  clearPendingAuth: () => void;
+
+  // Organization Selection (Centralized Multi-Org Filter)
+  selectedOrg: OrganizationId | 'all';
+  setSelectedOrg: (org: OrganizationId | 'all') => void;
+
+  // Data Entities
+  products: Product[];
+  suppliers: Supplier[];
+  customers: Customer[];
+  orders: Order[];
+  transactions: Transaction[];
+  cart: CartItem[];
+  adminSettings: AdminSettings;
+  activeCustomer: Customer;
+
+  // Selection states for detail/edit screens
+  selectedProductId: string | null;
+  setSelectedProductId: (id: string | null) => void;
+  editingProductId: string | null;
+  setEditingProductId: (id: string | null) => void;
+  lastPlacedOrderId: string | null;
+
+  // Toast Notification
+  toast: { message: string; type: 'success' | 'info' | 'warning' } | null;
+  showToast: (message: string, type?: 'success' | 'info' | 'warning') => void;
+
+  // Customer Actions
+  addToCart: (productId: string, quantity?: number, size?: string, color?: string) => void;
+  buyNow: (productId: string, quantity?: number, size?: string, color?: string) => void;
+  updateCartQuantity: (productId: string, size: string, color: string, delta: number) => void;
+  removeFromCart: (productId: string, size: string, color: string) => void;
+  clearCart: () => void;
+  placeOrder: (payload: {
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    paymentMethod: PaymentMethod;
+  }) => Order | null;
+  addReview: (productId: string, review: Omit<ProductReview, 'id' | 'date'>) => void;
+  updateActiveCustomerProfile: (updates: Partial<Customer>) => void;
+
+  // Admin Management Actions
+  saveProduct: (product: Omit<Product, 'id' | 'soldQuantity' | 'reviews'>, existingId?: string | null) => void;
+  deleteOrToggleProduct: (productId: string, mode: 'toggle' | 'delete') => void;
+  restockProduct: (productId: string, amount: number) => void;
+  saveSupplier: (supplier: Omit<Supplier, 'id'>, existingId?: string | null) => void;
+  toggleSupplierStatus: (supplierId: string) => void;
+  toggleCustomerStatus: (customerId: string) => void;
+  updateOrderAndTransactionStatus: (
+    orderId: string,
+    orderStatus: OrderStatus,
+    paymentStatus: PaymentStatus
+  ) => void;
+  updateAdminSettings: (updates: Partial<AdminSettings>) => void;
+  resetDatabase: () => void;
+}
+
+const StoreContext = createContext<StoreContextValue | null>(null);
+
+export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initial = useMemo(() => loadInitialState(), []);
+
+  const [products, setProducts] = useState<Product[]>(initial.products);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(initial.suppliers);
+  const [customers, setCustomers] = useState<Customer[]>(initial.customers);
+  const [orders, setOrders] = useState<Order[]>(initial.orders);
+  const [transactions, setTransactions] = useState<Transaction[]>(initial.transactions);
+  const [cart, setCart] = useState<CartItem[]>(initial.cart);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings>(initial.adminSettings);
+  const [activeCustomerId, setActiveCustomerId] = useState<string>(initial.activeCustomerId);
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [role, setRole] = useState<UserRole>('customer');
+  const [screen, setScreenState] = useState<ScreenId>('customer-home');
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [selectedOrg, setSelectedOrgState] = useState<OrganizationId | 'all'>(
+    initial.adminSettings.defaultOrganization || 'all'
+  );
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [pendingAuthMessage, setPendingAuthMessage] = useState<string | null>(null);
+  const loadTimerRef = useRef<number | null>(null);
+
+  const triggerLoading = (ms = 320) => {
+    if (loadTimerRef.current) window.clearTimeout(loadTimerRef.current);
+    setIsLoading(true);
+    loadTimerRef.current = window.setTimeout(() => {
+      setIsLoading(false);
+    }, ms);
+  };
+
+  useEffect(() => {
+    triggerLoading(450);
+    return () => {
+      if (loadTimerRef.current) window.clearTimeout(loadTimerRef.current);
+    };
+  }, []);
+
+  const setScreen = (nextScreen: ScreenId) => {
+    const protectedCustomerScreens: ScreenId[] = [
+      'cart',
+      'checkout',
+      'order-confirmation',
+      'customer-orders',
+      'customer-profile',
+    ];
+    if (!isAuthenticated && protectedCustomerScreens.includes(nextScreen)) {
+      setPendingAction({ type: 'navigate', screen: nextScreen });
+      setPendingAuthMessage('Please log in to view your cart, orders, or profile.');
+      showToast('Please log in to continue.', 'info');
+      triggerLoading(240);
+      setScreenState('login');
+      return;
+    }
+    if (!isAuthenticated && nextScreen.startsWith('admin-')) {
+      setPendingAction(null);
+      setPendingAuthMessage('Please log in as Organization Admin (Lumabang, Alan) to access management.');
+      triggerLoading(240);
+      setScreenState('login');
+      return;
+    }
+    if (nextScreen === 'login') {
+      setScreenState('login');
+      return;
+    }
+    triggerLoading(300);
+    setScreenState(nextScreen);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const setSelectedOrg = (org: OrganizationId | 'all') => {
+    if (org !== selectedOrg) {
+      triggerLoading(260);
+    }
+    setSelectedOrgState(org);
+  };
+
+  const clearPendingAuth = () => {
+    setPendingAction(null);
+    setPendingAuthMessage(null);
+  };
+
+  const openAuth = (mode: 'login' | 'signup') => {
+    setAuthMode(mode);
+    setScreenState('login');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const [selectedProductId, setSelectedProductId] = useState<string | null>('MTB-001');
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [lastPlacedOrderId, setLastPlacedOrderId] = useState<string | null>(null);
+  const [showLogoutModal, setShowLogoutModal] = useState<boolean>(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'warning' } | null>(
+    null
+  );
+
+  useEffect(() => {
+    try {
+      const payload: PersistedState = {
+        products,
+        suppliers,
+        customers,
+        orders,
+        transactions,
+        cart,
+        adminSettings,
+        activeCustomerId,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [products, suppliers, customers, orders, transactions, cart, adminSettings, activeCustomerId]);
+
+  const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
+    setToast({ message, type });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3200);
+  };
+
+  const activeCustomer = useMemo(
+    () => customers.find((c) => c.id === activeCustomerId) ?? customers[0],
+    [customers, activeCustomerId]
+  );
+
+  const commitAddToCart = (productId: string, quantity = 1, size?: string, color?: string) => {
+    const product = products.find((p) => p.id === productId);
+    if (!product || product.stock <= 0 || product.status === 'Inactive') {
+      showToast('This product is currently unavailable.', 'warning');
+      return false;
+    }
+    const chosenSize = size || product.sizes[0] || 'Standard';
+    const chosenColor = color || product.colors[0] || 'Default';
+
+    setCart((prev) => {
+      const existing = prev.find(
+        (item) =>
+          item.productId === productId &&
+          item.selectedSize === chosenSize &&
+          item.selectedColor === chosenColor
+      );
+      if (existing) {
+        return prev.map((item) =>
+          item.productId === productId &&
+          item.selectedSize === chosenSize &&
+          item.selectedColor === chosenColor
+            ? { ...item, quantity: Math.min(product.stock, item.quantity + quantity) }
+            : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          productId,
+          quantity: Math.min(product.stock, quantity),
+          selectedSize: chosenSize,
+          selectedColor: chosenColor,
+        },
+      ];
+    });
+    showToast(`Added "${product.name}" to your cart.`, 'success');
+    return true;
+  };
+
+  const loginAs = (nextRole: UserRole, customerId?: string) => {
+    setRole(nextRole);
+    setIsAuthenticated(true);
+    setPendingAuthMessage(null);
+
+    if (nextRole === 'customer') {
+      if (customerId) setActiveCustomerId(customerId);
+      setSelectedOrgState('all');
+      const action = pendingAction;
+      setPendingAction(null);
+
+      triggerLoading(360);
+      if (action?.type === 'add-to-cart') {
+        commitAddToCart(action.productId, action.quantity, action.size, action.color);
+        setScreenState('customer-home');
+      } else if (action?.type === 'buy-now') {
+        commitAddToCart(action.productId, action.quantity, action.size, action.color);
+        setScreenState('checkout');
+      } else if (action?.type === 'navigate') {
+        setScreenState(action.screen);
+      } else {
+        setScreenState('customer-home');
+        showToast('Welcome to VeloTech Storefront!', 'success');
+      }
+    } else {
+      setPendingAction(null);
+      setSelectedOrgState(adminSettings.defaultOrganization || 'all');
+      triggerLoading(380);
+      setScreenState('admin-dashboard');
+      showToast(`Signed in as ${adminSettings.staffName} (Organization Admin)`, 'info');
+    }
+  };
+
+  const registerCustomer = (payload: {
+    name: string;
+    email: string;
+    phone: string;
+    address: string;
+    favoriteOrganization: OrganizationId;
+  }): boolean => {
+    const normalizedEmail = payload.email.trim().toLowerCase();
+    const exists = customers.some((c) => c.email.toLowerCase() === normalizedEmail);
+    if (exists) {
+      showToast('An account with this email already exists. Please sign in.', 'warning');
+      setAuthMode('login');
+      return false;
+    }
+
+    const newId = `CUST-${101 + customers.length}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const newCustomer: Customer = {
+      id: newId,
+      name: payload.name.trim(),
+      email: payload.email.trim(),
+      phone: payload.phone.trim(),
+      address: payload.address.trim(),
+      totalOrders: 0,
+      totalPurchases: 0,
+      status: 'Active',
+      joinedDate: today,
+      favoriteOrganization: payload.favoriteOrganization,
+    };
+
+    setCustomers((prev) => [newCustomer, ...prev]);
+    setActiveCustomerId(newId);
+    setRole('customer');
+    setIsAuthenticated(true);
+    setPendingAuthMessage(null);
+    setAuthMode('login');
+
+    const action = pendingAction;
+    setPendingAction(null);
+    triggerLoading(360);
+
+    if (action?.type === 'add-to-cart') {
+      commitAddToCart(action.productId, action.quantity, action.size, action.color);
+      setScreenState('customer-home');
+    } else if (action?.type === 'buy-now') {
+      commitAddToCart(action.productId, action.quantity, action.size, action.color);
+      setScreenState('checkout');
+    } else if (action?.type === 'navigate') {
+      setScreenState(action.screen);
+    } else {
+      setScreenState('customer-home');
+    }
+    showToast(`Welcome to VeloTech, ${newCustomer.name}! Account created.`, 'success');
+    return true;
+  };
+
+  const logout = () => {
+    setShowLogoutModal(false);
+    setIsAuthenticated(false);
+    setRole('customer');
+    setPendingAction(null);
+    setPendingAuthMessage(null);
+    triggerLoading(260);
+    setScreenState('customer-home');
+    showToast('You have been logged out. Browsing as guest.', 'info');
+  };
+
+  const addToCart = (productId: string, quantity = 1, size?: string, color?: string) => {
+    if (!isAuthenticated) {
+      setPendingAction({ type: 'add-to-cart', productId, quantity, size, color });
+      setPendingAuthMessage('Please log in to add products to your shopping cart.');
+      showToast('Please log in to add items to your cart.', 'info');
+      triggerLoading(240);
+      setScreenState('login');
+      return;
+    }
+    commitAddToCart(productId, quantity, size, color);
+  };
+
+  const buyNow = (productId: string, quantity = 1, size?: string, color?: string) => {
+    if (!isAuthenticated) {
+      setPendingAction({ type: 'buy-now', productId, quantity, size, color });
+      setPendingAuthMessage('Please log in to purchase products and proceed to checkout.');
+      showToast('Please log in to buy this product.', 'info');
+      triggerLoading(240);
+      setScreenState('login');
+      return;
+    }
+    const ok = commitAddToCart(productId, quantity, size, color);
+    if (ok) {
+      triggerLoading(300);
+      setScreenState('checkout');
+    }
+  };
+
+  const updateCartQuantity = (productId: string, size: string, color: string, delta: number) => {
+    const product = products.find((p) => p.id === productId);
+    const maxStock = product?.stock ?? 99;
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (
+            item.productId === productId &&
+            item.selectedSize === size &&
+            item.selectedColor === color
+          ) {
+            const nextQty = item.quantity + delta;
+            if (nextQty <= 0) return null;
+            return { ...item, quantity: Math.min(maxStock, nextQty) };
+          }
+          return item;
+        })
+        .filter((x): x is CartItem => x !== null)
+    );
+  };
+
+  const removeFromCart = (productId: string, size: string, color: string) => {
+    setCart((prev) =>
+      prev.filter(
+        (item) =>
+          !(
+            item.productId === productId &&
+            item.selectedSize === size &&
+            item.selectedColor === color
+          )
+      )
+    );
+    showToast('Item removed from cart.', 'info');
+  };
+
+  const clearCart = () => setCart([]);
+
+  const placeOrder = (payload: {
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    deliveryAddress: string;
+    paymentMethod: PaymentMethod;
+  }): Order | null => {
+    if (cart.length === 0) return null;
+
+    const orderItems = cart
+      .map((c) => {
+        const prod = products.find((p) => p.id === c.productId);
+        if (!prod) return null;
+        return {
+          productId: prod.id,
+          productName: prod.name,
+          sku: prod.sku,
+          organization: prod.organization,
+          category: prod.category,
+          image: prod.image,
+          quantity: c.quantity,
+          unitPrice: prod.price,
+          selectedSize: c.selectedSize,
+          selectedColor: c.selectedColor,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (orderItems.length === 0) return null;
+
+    const subtotal = orderItems.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+    const shippingFee = subtotal >= 15000 ? 0 : 250;
+    const total = subtotal + shippingFee;
+    const today = new Date().toISOString().slice(0, 10);
+    const orderNum = 1049 + orders.length;
+    const orderId = `ORD-2026-${orderNum}`;
+    const txnId = `TXN-${9041 + transactions.length}`;
+
+    const paymentStatus: PaymentStatus =
+      payload.paymentMethod === 'Cash on Delivery' ? 'Pending' : 'Paid';
+
+    const newOrder: Order = {
+      id: orderId,
+      customerId: activeCustomer.id,
+      customerName: payload.customerName,
+      customerEmail: payload.customerEmail,
+      customerPhone: payload.customerPhone,
+      deliveryAddress: payload.deliveryAddress,
+      items: orderItems,
+      subtotal,
+      shippingFee,
+      total,
+      paymentMethod: payload.paymentMethod,
+      paymentStatus,
+      orderStatus: paymentStatus === 'Paid' ? 'Processing' : 'Pending',
+      orderDate: today,
+      createdAt: new Date().toISOString(),
+    };
+
+    const newTxn: Transaction = {
+      id: txnId,
+      orderId,
+      customerId: activeCustomer.id,
+      customerName: payload.customerName,
+      organizations: Array.from(new Set(orderItems.map((i) => i.organization))),
+      productSummary:
+        orderItems.length === 1
+          ? orderItems[0].productName
+          : `${orderItems[0].productName} (+${orderItems.length - 1} more)`,
+      totalQuantity: orderItems.reduce((s, i) => s + i.quantity, 0),
+      amount: total,
+      paymentMethod: payload.paymentMethod,
+      date: today,
+      status: paymentStatus === 'Paid' ? 'Completed' : 'Pending',
+    };
+
+    // Centralized DB Sync: Deduct stock & update soldQuantity
+    setProducts((prev) =>
+      prev.map((p) => {
+        const orderedQty = orderItems
+          .filter((it) => it.productId === p.id)
+          .reduce((s, it) => s + it.quantity, 0);
+        if (orderedQty === 0) return p;
+        return {
+          ...p,
+          stock: Math.max(0, p.stock - orderedQty),
+          soldQuantity: p.soldQuantity + orderedQty,
+        };
+      })
+    );
+
+    // Centralized DB Sync: Update customer totals
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === activeCustomer.id
+          ? {
+              ...c,
+              name: payload.customerName,
+              email: payload.customerEmail,
+              phone: payload.customerPhone,
+              address: payload.deliveryAddress,
+              totalOrders: c.totalOrders + 1,
+              totalPurchases: c.totalPurchases + total,
+            }
+          : c
+      )
+    );
+
+    setOrders((prev) => [newOrder, ...prev]);
+    setTransactions((prev) => [newTxn, ...prev]);
+    setCart([]);
+    setLastPlacedOrderId(orderId);
+    setScreen('order-confirmation');
+    showToast(`Order ${orderId} confirmed & synced with VeloTech Central DB!`, 'success');
+    return newOrder;
+  };
+
+  const addReview = (productId: string, review: Omit<ProductReview, 'id' | 'date'>) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              reviews: [
+                { id: `rev-${Date.now()}`, date: today, ...review },
+                ...p.reviews,
+              ],
+            }
+          : p
+      )
+    );
+    showToast('Thank you for your product review!', 'success');
+  };
+
+  const updateActiveCustomerProfile = (updates: Partial<Customer>) => {
+    setCustomers((prev) =>
+      prev.map((c) => (c.id === activeCustomer.id ? { ...c, ...updates } : c))
+    );
+    showToast('Customer profile updated.', 'success');
+  };
+
+  const saveProduct = (
+    productData: Omit<Product, 'id' | 'soldQuantity' | 'reviews'>,
+    existingId?: string | null
+  ) => {
+    if (existingId) {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === existingId ? { ...p, ...productData } : p))
+      );
+      showToast(`Updated "${productData.name}" in centralized catalog.`, 'success');
+    } else {
+      const prefix =
+        productData.organization === 'mountain-bikes'
+          ? 'MTB'
+          : productData.organization === 'bmx-bikes'
+          ? 'BMX'
+          : productData.organization === 'bike-parts'
+          ? 'PRT'
+          : 'ACC';
+      const newProduct: Product = {
+        ...productData,
+        id: `${prefix}-${String(products.length + 1).padStart(3, '0')}-${Date.now().toString().slice(-3)}`,
+        soldQuantity: 0,
+        reviews: [],
+      };
+      setProducts((prev) => [newProduct, ...prev]);
+      showToast(`Added "${newProduct.name}" to ${productData.organization}.`, 'success');
+    }
+    setEditingProductId(null);
+    setScreen('admin-products');
+  };
+
+  const deleteOrToggleProduct = (productId: string, mode: 'toggle' | 'delete') => {
+    if (mode === 'delete') {
+      setProducts((prev) => prev.filter((p) => p.id !== productId));
+      showToast('Product permanently removed from catalog.', 'info');
+    } else {
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === productId
+            ? { ...p, status: p.status === 'Active' ? 'Inactive' : 'Active' }
+            : p
+        )
+      );
+      showToast('Product availability status updated.', 'success');
+    }
+  };
+
+  const restockProduct = (productId: string, amount: number) => {
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, stock: p.stock + amount } : p))
+    );
+    showToast(`Restocked +${amount} units in central inventory.`, 'success');
+  };
+
+  const saveSupplier = (supplierData: Omit<Supplier, 'id'>, existingId?: string | null) => {
+    if (existingId) {
+      setSuppliers((prev) =>
+        prev.map((s) => (s.id === existingId ? { ...s, ...supplierData } : s))
+      );
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.supplierId === existingId ? { ...p, supplierName: supplierData.name } : p
+        )
+      );
+      showToast(`Updated supplier "${supplierData.name}".`, 'success');
+    } else {
+      const newSup: Supplier = {
+        ...supplierData,
+        id: `SUP-${String(suppliers.length + 1).padStart(3, '0')}`,
+      };
+      setSuppliers((prev) => [newSup, ...prev]);
+      showToast(`Added new supplier "${newSup.name}".`, 'success');
+    }
+  };
+
+  const toggleSupplierStatus = (supplierId: string) => {
+    setSuppliers((prev) =>
+      prev.map((s) =>
+        s.id === supplierId
+          ? { ...s, status: s.status === 'Active' ? 'Inactive' : 'Active' }
+          : s
+      )
+    );
+    showToast('Supplier status updated.', 'success');
+  };
+
+  const toggleCustomerStatus = (customerId: string) => {
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === customerId
+          ? { ...c, status: c.status === 'Active' ? 'Inactive' : 'Active' }
+          : c
+      )
+    );
+    showToast('Customer account status updated.', 'success');
+  };
+
+  const updateOrderAndTransactionStatus = (
+    orderId: string,
+    orderStatus: OrderStatus,
+    paymentStatus: PaymentStatus
+  ) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus } : o))
+    );
+    setTransactions((prev) =>
+      prev.map((t) =>
+        t.orderId === orderId
+          ? {
+              ...t,
+              status:
+                paymentStatus === 'Paid'
+                  ? 'Completed'
+                  : paymentStatus === 'Refunded'
+                  ? 'Refunded'
+                  : 'Pending',
+            }
+          : t
+      )
+    );
+    showToast(`Order ${orderId} status updated.`, 'success');
+  };
+
+  const updateAdminSettings = (updates: Partial<AdminSettings>) => {
+    setAdminSettings((prev) => ({ ...prev, ...updates }));
+    showToast('System preferences & profile saved.', 'success');
+  };
+
+  const resetDatabase = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setProducts(INITIAL_PRODUCTS);
+    setSuppliers(INITIAL_SUPPLIERS);
+    setCustomers(INITIAL_CUSTOMERS);
+    setOrders(INITIAL_ORDERS);
+    setTransactions(INITIAL_TRANSACTIONS);
+    setCart([]);
+    setAdminSettings(INITIAL_ADMIN_SETTINGS);
+    setSelectedOrg('all');
+    showToast('Centralized VeloTech demo database reset to initial state.', 'info');
+  };
+
+  return (
+    <StoreContext.Provider
+      value={{
+        isAuthenticated,
+        isLoading,
+        role,
+        screen,
+        setScreen,
+        authMode,
+        setAuthMode,
+        openAuth,
+        loginAs,
+        registerCustomer,
+        logout,
+        showLogoutModal,
+        setShowLogoutModal,
+        pendingAuthMessage,
+        clearPendingAuth,
+        selectedOrg,
+        setSelectedOrg,
+        products,
+        suppliers,
+        customers,
+        orders,
+        transactions,
+        cart,
+        adminSettings,
+        activeCustomer,
+        selectedProductId,
+        setSelectedProductId,
+        editingProductId,
+        setEditingProductId,
+        lastPlacedOrderId,
+        toast,
+        showToast,
+        addToCart,
+        buyNow,
+        updateCartQuantity,
+        removeFromCart,
+        clearCart,
+        placeOrder,
+        addReview,
+        updateActiveCustomerProfile,
+        saveProduct,
+        deleteOrToggleProduct,
+        restockProduct,
+        saveSupplier,
+        toggleSupplierStatus,
+        toggleCustomerStatus,
+        updateOrderAndTransactionStatus,
+        updateAdminSettings,
+        resetDatabase,
+      }}
+    >
+      {children}
+    </StoreContext.Provider>
+  );
+};
+
+export function useStore(): StoreContextValue {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error('useStore must be used within StoreProvider');
+  return ctx;
+}
