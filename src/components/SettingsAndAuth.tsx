@@ -17,6 +17,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { ORGANIZATIONS } from '../data/organizations';
 import { OrganizationId, UserRole } from '../types';
 import { BrandLogo } from './BrandLogo';
@@ -26,6 +27,7 @@ export const LoginScreen: React.FC = () => {
   const {
     customers,
     loginAs,
+    loginWithSupabase,
     registerCustomer,
     showToast,
     setScreen,
@@ -51,12 +53,20 @@ export const LoginScreen: React.FC = () => {
   const [signupConfirm, setSignupConfirm] = useState('');
   const [signupError, setSignupError] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     const identifier = email.trim().toLowerCase();
 
-    // Default Admin Account (Lumabang, Alan)
+    if (isSupabaseConfigured) {
+      const result = await loginWithSupabase(email.trim(), password);
+      if (!result.ok) {
+        setLoginError(result.error ?? 'Invalid email or password.');
+      }
+      return;
+    }
+
+    // Default Admin Account (Lumabang, Alan) — demo fallback when Supabase is not configured
     if (
       (identifier === 'alan.lumabang@velotech.com' || identifier === 'admin') &&
       password === 'admin123'
@@ -82,7 +92,7 @@ export const LoginScreen: React.FC = () => {
     setLoginError('Account not found. Please check your email or Sign Up for a new account.');
   };
 
-  const handleSignup = (e: React.FormEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError(null);
     if (signupPassword.length < 6) {
@@ -93,12 +103,13 @@ export const LoginScreen: React.FC = () => {
       setSignupError('Passwords do not match. Please re-enter.');
       return;
     }
-    registerCustomer({
+    await registerCustomer({
       name: signupName,
       email: signupEmail,
       phone: signupPhone,
       address: signupAddress,
       favoriteOrganization: signupOrg,
+      password: signupPassword,
     });
   };
 

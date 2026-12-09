@@ -24,6 +24,28 @@ import {
   INITIAL_TRANSACTIONS,
 } from '../data/initialDatabase';
 
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  addReviewRemote,
+  clearCartRemote,
+  deleteProductRemote,
+  fetchAuthenticatedData,
+  fetchPublicCatalog,
+  fetchUserRole,
+  placeOrderRemote,
+  removeCartItemRemote,
+  restockProductRemote,
+  syncCartItemRemote,
+  toggleCustomerStatusRemote,
+  toggleProductStatusRemote,
+  toggleSupplierStatusRemote,
+  updateAdminSettingsRemote,
+  updateCustomerProfileRemote,
+  updateOrderStatusRemote,
+  upsertProductRemote,
+  upsertSupplierRemote,
+} from '../lib/supabaseStore';
+
 const STORAGE_KEY = 'velotech_central_db_v2';
 
 interface PersistedState {
@@ -87,13 +109,15 @@ interface StoreContextValue {
   setAuthMode: (m: 'login' | 'signup') => void;
   openAuth: (mode: 'login' | 'signup') => void;
   loginAs: (role: UserRole, customerId?: string) => void;
+  loginWithSupabase: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   registerCustomer: (payload: {
     name: string;
     email: string;
     phone: string;
     address: string;
     favoriteOrganization: OrganizationId;
-  }) => boolean;
+    password?: string;
+  }) => Promise<boolean> | boolean;
   logout: () => void;
   showLogoutModal: boolean;
   setShowLogoutModal: (v: boolean) => void;
@@ -195,6 +219,63 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     triggerLoading(450);
     return () => {
       if (loadTimerRef.current) window.clearTimeout(loadTimerRef.current);
+    };
+  }, []);
+
+  // Hydrate catalog & auth session from Supabase when configured
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    let active = true;
+    const hydratePublic = async () => {
+      try {
+        const { products: remoteProds, suppliers: remoteSups } = await fetchPublicCatalog();
+        if (!active) return;
+        if (remoteProds.length > 0) setProducts(remoteProds);
+        if (remoteSups.length > 0) setSuppliers(remoteSups);
+      } catch (err) {
+        console.warn('Supabase public catalog fetch skipped:', err);
+      }
+    };
+
+    const hydrateSession = async (userId: string) => {
+      try {
+        const nextRole = await fetchUserRole(userId);
+        const data = await fetchAuthenticatedData(userId, nextRole);
+        if (!active || !data) return;
+        setRole(nextRole);
+        setIsAuthenticated(true);
+        if (data.customers.length > 0) setCustomers(data.customers);
+        if (data.activeCustomerId) setActiveCustomerId(data.activeCustomerId);
+        setCart(data.cart);
+        setOrders(data.orders);
+        setTransactions(data.transactions);
+        if (data.adminSettings) setAdminSettings(data.adminSettings);
+      } catch (err) {
+        console.warn('Supabase session hydration error:', err);
+      }
+    };
+
+    hydratePublic();
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.user) {
+        hydrateSession(data.session.user.id);
+      }
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        hydrateSession(session.user.id);
+      } else {
+        setIsAuthenticated(false);
+        setRole('customer');
+        setCart([]);
+      }
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
     };
   }, []);
 
@@ -320,6 +401,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       ];
     });
+    if (isSupabaseConfigured && activeCustomer?.id) {
+      const currentQty =
+        cart.find(
+          (i) =>
+            i.productId === productId &&
+            i.selectedSize === chosenSize &&
+            i.selectedColor === chosenColor
+        )?.quantity ?? 0;
+      void syncCartItemRemote(activeCustomer.id, {
+        productId,
+        quantity: Math.min(product.stock, currentQty + quantity),
+        selectedSize: chosenSize,
+        selectedColor: chosenColor,
+      });
+    }
     showToast(`Added "${product.name}" to your cart.`, 'success');
     return true;
   };
@@ -357,13 +453,75 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const registerCustomer = (payload: {
+  const loginWithSupabase = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Supabase is not configured.' };
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error || !data.user) {
+      return { ok: false, error: error?.message ?? 'Invalid email or password.' };
+    }
+    const nextRole = await fetchUserRole(data.user.id);
+    const workspace = await fetchAuthenticatedData(data.user.id, nextRole);
+    if (workspace) {
+      if (workspace.customers.length > 0) setCustomers(workspace.customers);
+      if (workspace.activeCustomerId) setActiveCustomerId(workspace.activeCustomerId);
+      setCart(workspace.cart);
+      setOrders(workspace.orders);
+      setTransactions(workspace.transactions);
+      if (workspace.adminSettings) setAdminSettings(workspace.adminSettings);
+    }
+    loginAs(nextRole, workspace?.activeCustomerId);
+    return { ok: true };
+  };
+
+  const registerCustomer = async (payload: {
     name: string;
     email: string;
     phone: string;
     address: string;
     favoriteOrganization: OrganizationId;
-  }): boolean => {
+    password?: string;
+  }): Promise<boolean> => {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: payload.email.trim(),
+        password: payload.password || 'velotech123',
+        options: {
+          data: {
+            name: payload.name.trim(),
+            phone: payload.phone.trim(),
+            address: payload.address.trim(),
+            favorite_organization: payload.favoriteOrganization,
+          },
+        },
+      });
+      if (error) {
+        showToast(error.message, 'warning');
+        return false;
+      }
+      if (!data.session) {
+        showToast('Account created! Please check your email to confirm, then sign in.', 'info');
+        setAuthMode('login');
+        return false;
+      }
+      if (data.user) {
+        const workspace = await fetchAuthenticatedData(data.user.id, 'customer');
+        if (workspace) {
+          if (workspace.customers.length > 0) setCustomers(workspace.customers);
+          if (workspace.activeCustomerId) setActiveCustomerId(workspace.activeCustomerId);
+        }
+        loginAs('customer', workspace?.activeCustomerId);
+        return true;
+      }
+    }
+
     const normalizedEmail = payload.email.trim().toLowerCase();
     const exists = customers.some((c) => c.email.toLowerCase() === normalizedEmail);
     if (exists) {
@@ -414,6 +572,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const logout = () => {
+    if (isSupabaseConfigured && supabase) {
+      void supabase.auth.signOut();
+    }
     setShowLogoutModal(false);
     setIsAuthenticated(false);
     setRole('customer');
@@ -484,10 +645,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           )
       )
     );
+    if (isSupabaseConfigured && activeCustomer?.id) {
+      void removeCartItemRemote(activeCustomer.id, productId, size, color);
+    }
     showToast('Item removed from cart.', 'info');
   };
 
-  const clearCart = () => setCart([]);
+  const clearCart = () => {
+    setCart([]);
+    if (isSupabaseConfigured && activeCustomer?.id) {
+      void clearCartRemote(activeCustomer.id);
+    }
+  };
 
   const placeOrder = (payload: {
     customerName: string;
@@ -602,6 +771,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCart([]);
     setLastPlacedOrderId(orderId);
     setScreen('order-confirmation');
+    if (isSupabaseConfigured) {
+      void placeOrderRemote(payload)
+        .then((remoteOrderId) => {
+          if (remoteOrderId) setLastPlacedOrderId(remoteOrderId);
+        })
+        .catch((err) => console.warn('Supabase place_order error:', err));
+    }
     showToast(`Order ${orderId} confirmed & synced with VeloTech Central DB!`, 'success');
     return newOrder;
   };
@@ -621,6 +797,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : p
       )
     );
+    if (isSupabaseConfigured) {
+      void addReviewRemote(productId, activeCustomer?.id ?? null, review);
+    }
     showToast('Thank you for your product review!', 'success');
   };
 
@@ -628,6 +807,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCustomers((prev) =>
       prev.map((c) => (c.id === activeCustomer.id ? { ...c, ...updates } : c))
     );
+    if (isSupabaseConfigured && activeCustomer?.id) {
+      void updateCustomerProfileRemote(activeCustomer.id, updates);
+    }
     showToast('Customer profile updated.', 'success');
   };
 
@@ -636,9 +818,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     existingId?: string | null
   ) => {
     if (existingId) {
+      const existing = products.find((p) => p.id === existingId);
       setProducts((prev) =>
         prev.map((p) => (p.id === existingId ? { ...p, ...productData } : p))
       );
+      if (isSupabaseConfigured && existing) {
+        void upsertProductRemote({ ...existing, ...productData });
+      }
       showToast(`Updated "${productData.name}" in centralized catalog.`, 'success');
     } else {
       const prefix =
@@ -656,6 +842,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reviews: [],
       };
       setProducts((prev) => [newProduct, ...prev]);
+      if (isSupabaseConfigured) {
+        void upsertProductRemote(newProduct);
+      }
       showToast(`Added "${newProduct.name}" to ${productData.organization}.`, 'success');
     }
     setEditingProductId(null);
@@ -665,15 +854,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const deleteOrToggleProduct = (productId: string, mode: 'toggle' | 'delete') => {
     if (mode === 'delete') {
       setProducts((prev) => prev.filter((p) => p.id !== productId));
+      if (isSupabaseConfigured) void deleteProductRemote(productId);
       showToast('Product permanently removed from catalog.', 'info');
     } else {
+      const target = products.find((p) => p.id === productId);
+      const nextStatus = target?.status === 'Active' ? 'Inactive' : 'Active';
       setProducts((prev) =>
         prev.map((p) =>
-          p.id === productId
-            ? { ...p, status: p.status === 'Active' ? 'Inactive' : 'Active' }
-            : p
+          p.id === productId ? { ...p, status: nextStatus } : p
         )
       );
+      if (isSupabaseConfigured) void toggleProductStatusRemote(productId, nextStatus);
       showToast('Product availability status updated.', 'success');
     }
   };
@@ -682,6 +873,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProducts((prev) =>
       prev.map((p) => (p.id === productId ? { ...p, stock: p.stock + amount } : p))
     );
+    if (isSupabaseConfigured) void restockProductRemote(productId, amount);
     showToast(`Restocked +${amount} units in central inventory.`, 'success');
   };
 
@@ -695,6 +887,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           p.supplierId === existingId ? { ...p, supplierName: supplierData.name } : p
         )
       );
+      if (isSupabaseConfigured) {
+        void upsertSupplierRemote({ id: existingId, ...supplierData });
+      }
       showToast(`Updated supplier "${supplierData.name}".`, 'success');
     } else {
       const newSup: Supplier = {
@@ -702,29 +897,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         id: `SUP-${String(suppliers.length + 1).padStart(3, '0')}`,
       };
       setSuppliers((prev) => [newSup, ...prev]);
+      if (isSupabaseConfigured) {
+        void upsertSupplierRemote(newSup);
+      }
       showToast(`Added new supplier "${newSup.name}".`, 'success');
     }
   };
 
   const toggleSupplierStatus = (supplierId: string) => {
+    const target = suppliers.find((s) => s.id === supplierId);
+    const nextStatus = target?.status === 'Active' ? 'Inactive' : 'Active';
     setSuppliers((prev) =>
-      prev.map((s) =>
-        s.id === supplierId
-          ? { ...s, status: s.status === 'Active' ? 'Inactive' : 'Active' }
-          : s
-      )
+      prev.map((s) => (s.id === supplierId ? { ...s, status: nextStatus } : s))
     );
+    if (isSupabaseConfigured) void toggleSupplierStatusRemote(supplierId, nextStatus);
     showToast('Supplier status updated.', 'success');
   };
 
   const toggleCustomerStatus = (customerId: string) => {
+    const target = customers.find((c) => c.id === customerId);
+    const nextStatus = target?.status === 'Active' ? 'Inactive' : 'Active';
     setCustomers((prev) =>
-      prev.map((c) =>
-        c.id === customerId
-          ? { ...c, status: c.status === 'Active' ? 'Inactive' : 'Active' }
-          : c
-      )
+      prev.map((c) => (c.id === customerId ? { ...c, status: nextStatus } : c))
     );
+    if (isSupabaseConfigured) void toggleCustomerStatusRemote(customerId, nextStatus);
     showToast('Customer account status updated.', 'success');
   };
 
@@ -751,11 +947,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : t
       )
     );
+    if (isSupabaseConfigured) {
+      void updateOrderStatusRemote(orderId, orderStatus, paymentStatus);
+    }
     showToast(`Order ${orderId} status updated.`, 'success');
   };
 
   const updateAdminSettings = (updates: Partial<AdminSettings>) => {
-    setAdminSettings((prev) => ({ ...prev, ...updates }));
+    const next = { ...adminSettings, ...updates };
+    setAdminSettings(next);
+    if (isSupabaseConfigured) void updateAdminSettingsRemote(next);
     showToast('System preferences & profile saved.', 'success');
   };
 
@@ -784,6 +985,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setAuthMode,
         openAuth,
         loginAs,
+        loginWithSupabase,
         registerCustomer,
         logout,
         showLogoutModal,
