@@ -32,7 +32,8 @@ as $$
 $$;
 
 revoke all on function private.is_admin() from public;
-grant execute on function private.is_admin() to authenticated;
+grant usage on schema private to anon, authenticated;
+grant execute on function private.is_admin() to anon, authenticated;
 
 -- 3. Organizations (4 core VeloTech product divisions)
 create table if not exists public.organizations (
