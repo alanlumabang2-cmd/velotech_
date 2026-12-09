@@ -488,6 +488,31 @@ using (private.is_admin())
 with check (private.is_admin());
 
 -- ============================================================================
+-- Data API Role Grants (RLS enforces row-level access)
+-- ============================================================================
+grant usage on schema public to anon, authenticated;
+
+grant select on public.organizations to anon, authenticated;
+grant insert, update on public.organizations to authenticated;
+
+grant select on public.suppliers to anon, authenticated;
+grant insert, update, delete on public.suppliers to authenticated;
+
+grant select on public.products to anon, authenticated;
+grant insert, update, delete on public.products to authenticated;
+
+grant select on public.product_reviews to anon, authenticated;
+grant insert, delete on public.product_reviews to authenticated;
+
+grant select, update on public.profiles to authenticated;
+grant select, insert, update on public.customers to authenticated;
+grant select, insert, update, delete on public.cart_items to authenticated;
+grant select, update on public.orders to authenticated;
+grant select on public.order_items to authenticated;
+grant select, update on public.transactions to authenticated;
+grant select, update on public.admin_settings to authenticated;
+
+-- ============================================================================
 -- Auth Onboarding Trigger: Auto-create Profile & Customer Row
 -- ============================================================================
 create or replace function public.handle_new_user()
