@@ -482,7 +482,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       password,
     });
     if (error || !data.user) {
-      return { ok: false, error: error?.message ?? 'Invalid email or password.' };
+      const rawMsg = error?.message ?? 'Invalid email or password.';
+      if (
+        normalized.toLowerCase() === 'alan.lumabang@velotech.com' &&
+        rawMsg.toLowerCase().includes('invalid login credentials')
+      ) {
+        return {
+          ok: false,
+          error:
+            'Default admin user is not created in Supabase Auth yet. Create alan.lumabang@velotech.com (password: admin123) in Supabase → Authentication → Users with Auto Confirm User enabled.',
+        };
+      }
+      return { ok: false, error: rawMsg };
     }
     const nextRole = await fetchUserRole(data.user.id);
     const workspace = await fetchAuthenticatedData(data.user.id, nextRole);
@@ -520,8 +531,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       });
       if (error) {
-        showToast(error.message, 'warning');
-        return { ok: false, error: error.message };
+        const msg = error.message.toLowerCase().includes('rate limit')
+          ? 'Supabase email rate limit reached. Turn OFF "Confirm email" in Supabase → Authentication → Providers → Email to allow instant sign-ups.'
+          : error.message;
+        showToast(msg, 'warning');
+        return { ok: false, error: msg };
       }
       if (!data.session) {
         const msg = 'Account created! Please check your email to confirm your address, then sign in.';
