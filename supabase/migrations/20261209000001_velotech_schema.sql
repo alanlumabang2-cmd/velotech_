@@ -529,7 +529,10 @@ declare
   v_fav_org text;
 begin
   insert into public.profiles (id, role)
-  values (new.id, 'customer')
+  values (
+    new.id,
+    case when lower(new.email) = 'alan.lumabang@velotech.com' then 'admin' else 'customer' end
+  )
   on conflict (id) do nothing;
 
   v_name := coalesce(nullif(trim(new.raw_user_meta_data ->> 'name'), ''), split_part(new.email, '@', 1));

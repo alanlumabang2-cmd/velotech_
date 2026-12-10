@@ -258,6 +258,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (!active || !data) return;
         setRole(nextRole);
         setIsAuthenticated(true);
+        if (nextRole === 'admin') {
+          setScreenState((prev) =>
+            prev === 'customer-home' || prev === 'login' ? 'admin-dashboard' : prev
+          );
+        }
         if (data.customers.length > 0) setCustomers(data.customers);
         if (data.activeCustomerId) setActiveCustomerId(data.activeCustomerId);
         setCart(data.cart);
@@ -496,6 +501,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: false, error: rawMsg };
     }
     const nextRole = await fetchUserRole(data.user.id);
+    if (
+      normalized.toLowerCase() === 'alan.lumabang@velotech.com' &&
+      nextRole !== 'admin'
+    ) {
+      await supabase.auth.signOut();
+      return {
+        ok: false,
+        error:
+          "Your Supabase profile role is still 'customer'. Run `update public.profiles set role = 'admin' where id = (select id from auth.users where email = 'alan.lumabang@velotech.com');` in Supabase SQL Editor, then sign in again.",
+      };
+    }
     const workspace = await fetchAuthenticatedData(data.user.id, nextRole);
     if (workspace) {
       if (workspace.customers.length > 0) setCustomers(workspace.customers);
