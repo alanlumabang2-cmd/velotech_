@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -184,6 +184,14 @@ export const CheckoutScreen: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState(activeCustomer.phone);
   const [deliveryAddress, setDeliveryAddress] = useState(activeCustomer.address);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('GCash / E-Wallet');
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+
+  useEffect(() => {
+    setCustomerName((prev) => prev || activeCustomer.name);
+    setCustomerEmail((prev) => prev || activeCustomer.email);
+    setCustomerPhone((prev) => prev || activeCustomer.phone);
+    setDeliveryAddress((prev) => prev || activeCustomer.address);
+  }, [activeCustomer]);
 
   const items = cart
     .map((c) => {
@@ -196,15 +204,21 @@ export const CheckoutScreen: React.FC = () => {
   const shipping = subtotal === 0 || subtotal >= 15000 ? 0 : 250;
   const total = subtotal + shipping;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    placeOrder({
-      customerName,
-      customerEmail,
-      customerPhone,
-      deliveryAddress,
-      paymentMethod,
-    });
+    if (isPlacingOrder) return;
+    setIsPlacingOrder(true);
+    try {
+      await placeOrder({
+        customerName,
+        customerEmail,
+        customerPhone,
+        deliveryAddress,
+        paymentMethod,
+      });
+    } finally {
+      setIsPlacingOrder(false);
+    }
   };
 
   if (items.length === 0) {
@@ -344,9 +358,10 @@ export const CheckoutScreen: React.FC = () => {
 
           <button
             type="submit"
-            className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 cursor-pointer transition"
+            disabled={isPlacingOrder}
+            className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-sm shadow-md shadow-emerald-600/20 cursor-pointer transition"
           >
-            Place Order
+            {isPlacingOrder ? 'Placing Order...' : 'Place Order'}
           </button>
           <p className="text-[11px] text-slate-400 text-center">
             Orders immediately sync with VeloTech Central Inventory, Transactions & BI Dashboard.

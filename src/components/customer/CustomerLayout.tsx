@@ -15,12 +15,12 @@ import { BrandLogo } from '../BrandLogo';
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     isAuthenticated,
+    role,
     screen,
     setScreen,
     cart,
     activeCustomer,
     setShowLogoutModal,
-    loginAs,
     openAuth,
   } = useStore();
 
@@ -146,7 +146,11 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             </p>
             <div className="mt-2">
               <button
-                onClick={() => (isAuthenticated ? loginAs('admin') : setScreen('admin-dashboard'))}
+                onClick={() =>
+                  isAuthenticated && role === 'admin'
+                    ? setScreen('admin-dashboard')
+                    : openAuth('login')
+                }
                 className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-300 transition cursor-pointer"
                 title="Staff & Organization Management Access"
               >

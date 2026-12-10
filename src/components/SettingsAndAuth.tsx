@@ -17,7 +17,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ORGANIZATIONS } from '../data/organizations';
 import { OrganizationId, UserRole } from '../types';
 import { BrandLogo } from './BrandLogo';
@@ -52,16 +52,24 @@ export const LoginScreen: React.FC = () => {
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirm, setSignupConfirm] = useState('');
   const [signupError, setSignupError] = useState<string | null>(null);
+  const [signupSuccess, setSignupSuccess] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+    setSignupSuccess(null);
     const identifier = email.trim().toLowerCase();
 
     if (isSupabaseConfigured) {
-      const result = await loginWithSupabase(email.trim(), password);
-      if (!result.ok) {
-        setLoginError(result.error ?? 'Invalid email or password.');
+      setIsSubmitting(true);
+      try {
+        const result = await loginWithSupabase(email.trim(), password);
+        if (!result.ok) {
+          setLoginError(result.error ?? 'Invalid email or password.');
+        }
+      } finally {
+        setIsSubmitting(false);
       }
       return;
     }
@@ -95,6 +103,7 @@ export const LoginScreen: React.FC = () => {
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError(null);
+    setSignupSuccess(null);
     if (signupPassword.length < 6) {
       setSignupError('Password must be at least 6 characters.');
       return;
@@ -103,20 +112,40 @@ export const LoginScreen: React.FC = () => {
       setSignupError('Passwords do not match. Please re-enter.');
       return;
     }
-    await registerCustomer({
-      name: signupName,
-      email: signupEmail,
-      phone: signupPhone,
-      address: signupAddress,
-      favoriteOrganization: signupOrg,
-      password: signupPassword,
-    });
+    setIsSubmitting(true);
+    try {
+      const res = await registerCustomer({
+        name: signupName,
+        email: signupEmail,
+        phone: signupPhone,
+        address: signupAddress,
+        favoriteOrganization: signupOrg,
+        password: signupPassword,
+      });
+      if (!res.ok) {
+        setSignupError(res.error ?? 'Unable to create account.');
+      } else if (res.needsConfirmation) {
+        setSignupSuccess(
+          'Account created! Please check your email to confirm your address, then sign in.'
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleForgot = (e: React.FormEvent) => {
+  const handleForgot = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetEmail = (resetEmail || email).trim();
+    if (isSupabaseConfigured && supabase && targetEmail) {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail);
+      if (error) {
+        showToast(error.message, 'warning');
+        return;
+      }
+    }
     setForgotOpen(false);
-    showToast(`Password reset instructions sent to ${resetEmail || email}`, 'info');
+    showToast(`Password reset instructions sent to ${targetEmail}`, 'info');
   };
 
   return (
@@ -223,6 +252,15 @@ export const LoginScreen: React.FC = () => {
           {authMode === 'login' ? (
             <>
               <form onSubmit={handleLogin} className="space-y-4">
+                {signupSuccess && (
+                  <div
+                    role="status"
+                    className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
+                  >
+                    {signupSuccess}
+                  </div>
+                )}
+
                 {loginError && (
                   <div
                     role="alert"
@@ -290,9 +328,10 @@ export const LoginScreen: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 cursor-pointer transition"
+                  disabled={isSubmitting}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-sm shadow-md shadow-emerald-600/20 cursor-pointer transition"
                 >
-                  Sign In
+                  {isSubmitting ? 'Signing In...' : 'Sign In'}
                 </button>
               </form>
 

@@ -117,7 +117,7 @@ interface StoreContextValue {
     address: string;
     favoriteOrganization: OrganizationId;
     password?: string;
-  }) => Promise<boolean> | boolean;
+  }) => Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }>;
   logout: () => void;
   showLogoutModal: boolean;
   setShowLogoutModal: (v: boolean) => void;
@@ -161,7 +161,7 @@ interface StoreContextValue {
     customerPhone: string;
     deliveryAddress: string;
     paymentMethod: PaymentMethod;
-  }) => Order | null;
+  }) => Promise<Order | null>;
   addReview: (productId: string, review: Omit<ProductReview, 'id' | 'date'>) => void;
   updateActiveCustomerProfile: (updates: Partial<Customer>) => void;
 
@@ -180,6 +180,19 @@ interface StoreContextValue {
   updateAdminSettings: (updates: Partial<AdminSettings>) => void;
   resetDatabase: () => void;
 }
+
+const FALLBACK_CUSTOMER: Customer = {
+  id: 'CUST-GUEST',
+  name: 'VeloTech Customer',
+  email: '',
+  phone: '',
+  address: '',
+  totalOrders: 0,
+  totalPurchases: 0,
+  status: 'Active',
+  joinedDate: new Date().toISOString().slice(0, 10),
+  favoriteOrganization: 'mountain-bikes',
+};
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
@@ -362,7 +375,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const activeCustomer = useMemo(
-    () => customers.find((c) => c.id === activeCustomerId) ?? customers[0],
+    () => customers.find((c) => c.id === activeCustomerId) ?? customers[0] ?? FALLBACK_CUSTOMER,
     [customers, activeCustomerId]
   );
 
@@ -401,7 +414,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       ];
     });
-    if (isSupabaseConfigured && activeCustomer?.id) {
+    if (isSupabaseConfigured && activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
       const currentQty =
         cart.find(
           (i) =>
@@ -460,8 +473,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isSupabaseConfigured || !supabase) {
       return { ok: false, error: 'Supabase is not configured.' };
     }
+    const normalized =
+      email.trim().toLowerCase() === 'admin'
+        ? 'alan.lumabang@velotech.com'
+        : email.trim();
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
+      email: normalized,
       password,
     });
     if (error || !data.user) {
@@ -488,7 +505,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     address: string;
     favoriteOrganization: OrganizationId;
     password?: string;
-  }): Promise<boolean> => {
+  }): Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }> => {
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.auth.signUp({
         email: payload.email.trim(),
@@ -504,12 +521,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       if (error) {
         showToast(error.message, 'warning');
-        return false;
+        return { ok: false, error: error.message };
       }
       if (!data.session) {
-        showToast('Account created! Please check your email to confirm, then sign in.', 'info');
+        const msg = 'Account created! Please check your email to confirm your address, then sign in.';
+        showToast(msg, 'info');
         setAuthMode('login');
-        return false;
+        return { ok: true, needsConfirmation: true };
       }
       if (data.user) {
         const workspace = await fetchAuthenticatedData(data.user.id, 'customer');
@@ -518,16 +536,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (workspace.activeCustomerId) setActiveCustomerId(workspace.activeCustomerId);
         }
         loginAs('customer', workspace?.activeCustomerId);
-        return true;
+        return { ok: true };
       }
     }
 
     const normalizedEmail = payload.email.trim().toLowerCase();
     const exists = customers.some((c) => c.email.toLowerCase() === normalizedEmail);
     if (exists) {
-      showToast('An account with this email already exists. Please sign in.', 'warning');
+      const msg = 'An account with this email already exists. Please sign in.';
+      showToast(msg, 'warning');
       setAuthMode('login');
-      return false;
+      return { ok: false, error: msg };
     }
 
     const newId = `CUST-${101 + customers.length}`;
@@ -568,7 +587,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setScreenState('customer-home');
     }
     showToast(`Welcome to VeloTech, ${newCustomer.name}! Account created.`, 'success');
-    return true;
+    return { ok: true };
   };
 
   const logout = () => {
@@ -616,6 +635,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateCartQuantity = (productId: string, size: string, color: string, delta: number) => {
     const product = products.find((p) => p.id === productId);
     const maxStock = product?.stock ?? 99;
+    const target = cart.find(
+      (item) =>
+        item.productId === productId &&
+        item.selectedSize === size &&
+        item.selectedColor === color
+    );
+    const computedNextQty = target ? Math.min(maxStock, target.quantity + delta) : 0;
+
     setCart((prev) =>
       prev
         .map((item) => {
@@ -632,6 +659,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
         .filter((x): x is CartItem => x !== null)
     );
+
+    if (isSupabaseConfigured && activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST' && target) {
+      if (computedNextQty <= 0) {
+        void removeCartItemRemote(activeCustomer.id, productId, size, color);
+      } else {
+        void syncCartItemRemote(activeCustomer.id, {
+          productId,
+          quantity: computedNextQty,
+          selectedSize: size,
+          selectedColor: color,
+        });
+      }
+    }
   };
 
   const removeFromCart = (productId: string, size: string, color: string) => {
@@ -645,7 +685,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           )
       )
     );
-    if (isSupabaseConfigured && activeCustomer?.id) {
+    if (isSupabaseConfigured && activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
       void removeCartItemRemote(activeCustomer.id, productId, size, color);
     }
     showToast('Item removed from cart.', 'info');
@@ -653,18 +693,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const clearCart = () => {
     setCart([]);
-    if (isSupabaseConfigured && activeCustomer?.id) {
+    if (isSupabaseConfigured && activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
       void clearCartRemote(activeCustomer.id);
     }
   };
 
-  const placeOrder = (payload: {
+  const placeOrder = async (payload: {
     customerName: string;
     customerEmail: string;
     customerPhone: string;
     deliveryAddress: string;
     paymentMethod: PaymentMethod;
-  }): Order | null => {
+  }): Promise<Order | null> => {
     if (cart.length === 0) return null;
 
     const orderItems = cart
@@ -693,8 +733,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const total = subtotal + shippingFee;
     const today = new Date().toISOString().slice(0, 10);
     const orderNum = 1049 + orders.length;
-    const orderId = `ORD-2026-${orderNum}`;
+    let orderId = `ORD-2026-${orderNum}`;
     const txnId = `TXN-${9041 + transactions.length}`;
+
+    if (isSupabaseConfigured) {
+      try {
+        if (activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
+          await Promise.all(
+            cart.map((item) => syncCartItemRemote(activeCustomer.id, item))
+          );
+        }
+        const remoteOrderId = await placeOrderRemote(payload);
+        if (remoteOrderId) {
+          orderId = remoteOrderId;
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to place order. Please try again.';
+        showToast(message, 'warning');
+        return null;
+      }
+    }
 
     const paymentStatus: PaymentStatus =
       payload.paymentMethod === 'Cash on Delivery' ? 'Pending' : 'Paid';
@@ -771,13 +830,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCart([]);
     setLastPlacedOrderId(orderId);
     setScreen('order-confirmation');
-    if (isSupabaseConfigured) {
-      void placeOrderRemote(payload)
-        .then((remoteOrderId) => {
-          if (remoteOrderId) setLastPlacedOrderId(remoteOrderId);
-        })
-        .catch((err) => console.warn('Supabase place_order error:', err));
-    }
     showToast(`Order ${orderId} confirmed & synced with VeloTech Central DB!`, 'success');
     return newOrder;
   };
@@ -807,7 +859,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCustomers((prev) =>
       prev.map((c) => (c.id === activeCustomer.id ? { ...c, ...updates } : c))
     );
-    if (isSupabaseConfigured && activeCustomer?.id) {
+    if (isSupabaseConfigured && activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
       void updateCustomerProfileRemote(activeCustomer.id, updates);
     }
     showToast('Customer profile updated.', 'success');
