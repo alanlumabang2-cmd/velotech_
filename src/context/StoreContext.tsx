@@ -766,11 +766,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let orderId = `ORD-2026-${orderNum}`;
     const txnId = `TXN-${9041 + transactions.length}`;
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        if (activeCustomer?.id && activeCustomer.id !== 'CUST-GUEST') {
+        let targetCustomerId = activeCustomer?.id;
+        const isUuid =
+          typeof targetCustomerId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            targetCustomerId
+          );
+        if (!isUuid) {
+          const { data: userData } = await supabase.auth.getUser();
+          if (userData.user) {
+            const workspace = await fetchAuthenticatedData(userData.user.id, role);
+            if (workspace?.activeCustomerId) {
+              targetCustomerId = workspace.activeCustomerId;
+              setActiveCustomerId(workspace.activeCustomerId);
+              if (workspace.customers.length > 0) setCustomers(workspace.customers);
+            }
+          }
+        }
+        if (targetCustomerId && targetCustomerId !== 'CUST-GUEST') {
           await Promise.all(
-            cart.map((item) => syncCartItemRemote(activeCustomer.id, item))
+            cart.map((item) => syncCartItemRemote(targetCustomerId!, item))
           );
         }
         const remoteOrderId = await placeOrderRemote(payload);
@@ -779,7 +796,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Unable to place order. Please try again.';
+          err instanceof Error
+            ? err.message
+            : (err as { message?: string } | null)?.message ||
+              'Unable to place order. Please try again.';
         showToast(message, 'warning');
         return null;
       }

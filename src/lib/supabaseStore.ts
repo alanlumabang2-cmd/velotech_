@@ -188,7 +188,40 @@ export async function fetchAuthenticatedData(userId: string, role: UserRole) {
   ]);
 
   const customers = (custRes.data ?? []).map(mapCustomerRow);
-  const myCustomerRow = (custRes.data ?? []).find((c) => c.auth_user_id === userId);
+  let myCustomerRow = (custRes.data ?? []).find((c) => c.auth_user_id === userId);
+
+  // Ensure every authenticated user has a linked row in public.customers (with a real UUID)
+  if (!myCustomerRow) {
+    const { data: userData } = await supabase.auth.getUser();
+    const authUser = userData.user;
+    if (authUser && authUser.id === userId) {
+      const email = authUser.email ?? `${userId}@velotech.local`;
+      const metaName =
+        (authUser.user_metadata?.name as string | undefined) ||
+        email.split('@')[0] ||
+        'VeloTech Customer';
+      const { data: inserted } = await supabase
+        .from('customers')
+        .insert({
+          auth_user_id: userId,
+          name: metaName,
+          email,
+          phone: (authUser.user_metadata?.phone as string | undefined) ?? '',
+          address: (authUser.user_metadata?.address as string | undefined) ?? '',
+          favorite_organization:
+            (authUser.user_metadata?.favorite_organization as string | undefined) ??
+            'mountain-bikes',
+        })
+        .select('*')
+        .maybeSingle();
+
+      if (inserted) {
+        myCustomerRow = inserted;
+        customers.unshift(mapCustomerRow(inserted));
+      }
+    }
+  }
+
   const activeCustomerId = myCustomerRow?.id ?? customers[0]?.id ?? '';
 
   let cart: CartItem[] = [];
@@ -252,7 +285,7 @@ export async function fetchAuthenticatedData(userId: string, role: UserRole) {
 
 export async function syncCartItemRemote(customerId: string, item: CartItem) {
   if (!supabase || !customerId) return;
-  await supabase.from('cart_items').upsert(
+  const { error } = await supabase.from('cart_items').upsert(
     {
       customer_id: customerId,
       product_id: item.productId,
@@ -262,6 +295,7 @@ export async function syncCartItemRemote(customerId: string, item: CartItem) {
     },
     { onConflict: 'customer_id,product_id,selected_size,selected_color' }
   );
+  if (error) throw error;
 }
 
 export async function removeCartItemRemote(
