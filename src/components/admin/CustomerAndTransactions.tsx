@@ -528,7 +528,8 @@ export const InventoryManagementScreen: React.FC = () => {
                 const isLow = p.stock > 0 && p.stock <= p.restockLevel;
                 const orgMeta = ORG_MAP[p.organization];
                 return (
-                  <tr key={p.id} className={isLow || isOut ? 'bg-amber-50/30' : 'hover:bg-slate-50/70'}>
+                  <React.Fragment key={p.id}>
+                  <tr className={isLow || isOut ? 'bg-amber-50/30' : 'hover:bg-slate-50/70'}>
                     <td className="px-4 py-3 font-bold text-slate-900">{p.name}</td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-500">{p.sku}</td>
                     <td className="px-4 py-3 text-xs font-semibold text-slate-700">{p.supplierName}</td>
@@ -581,6 +582,28 @@ export const InventoryManagementScreen: React.FC = () => {
                       </div>
                     </td>
                   </tr>
+                  <tr>
+                    <td colSpan={9} className="px-4 pb-3 pt-0 bg-slate-50/60">
+                      <div className="rounded-xl border border-slate-200 bg-white p-3">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 mb-2">Stock by Size & Color</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                          {p.sizes.flatMap((size) => p.colors.map((color) => {
+                            const key = `${size}::${color}`;
+                            const rowKey = `${p.id}::${key}`;
+                            const quantity = p.variantStock?.[key] ?? 0;
+                            return <div key={rowKey} className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-xs">
+                              <div className="min-w-0"><div className="font-bold text-slate-800">{size} / {color}</div><div className={quantity <= p.restockLevel ? 'text-amber-700 font-semibold' : 'text-slate-500'}>{quantity} available</div></div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input type="number" min={1} aria-label={`Restock ${p.name} ${size} ${color}`} value={restockChoices[rowKey] ?? 5} onChange={(e) => setRestockChoices((prev) => ({ ...prev, [rowKey]: Math.max(1, Number(e.target.value) || 1) }))} className="w-14 px-2 py-1.5 rounded-lg border border-slate-200 text-center" />
+                                <button onClick={() => restockProduct(p.id, Math.max(1, restockChoices[rowKey] ?? 5), size, color)} className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Restock</button>
+                              </div>
+                            </div>;
+                          }))}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                  </React.Fragment>
                 );
               })}
             </tbody>
