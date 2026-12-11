@@ -42,7 +42,8 @@ export const ProductDetails: React.FC = () => {
   }, [product.id]);
 
   const orgMeta = ORG_MAP[product.organization];
-  const outOfStock = product.stock <= 0;
+  const availableStock = product.variantStock?.[`${selectedSize}::${selectedColor}`] ?? product.stock;
+  const outOfStock = availableStock <= 0;
 
   const handleBuyNow = () => {
     buyNow(product.id, quantity, selectedSize, selectedColor);
@@ -141,7 +142,7 @@ export const ProductDetails: React.FC = () => {
                   : 'bg-emerald-100 text-emerald-700'
               }`}
             >
-              {outOfStock ? 'Out of Stock' : `${product.stock} units available`}
+              {outOfStock ? 'Out of Stock' : `${availableStock} units available for this option`}
             </span>
           </div>
 
@@ -156,7 +157,7 @@ export const ProductDetails: React.FC = () => {
               {product.sizes.map((size) => (
                 <button
                   key={size}
-                  onClick={() => setSelectedSize(size)}
+                  onClick={() => { setSelectedSize(size); setQuantity(1); }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                     selectedSize === size
                       ? 'bg-slate-900 text-white border-slate-900'
@@ -178,7 +179,7 @@ export const ProductDetails: React.FC = () => {
               {product.colors.map((color) => (
                 <button
                   key={color}
-                  onClick={() => setSelectedColor(color)}
+                  onClick={() => { setSelectedColor(color); setQuantity(1); }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${
                     selectedColor === color
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-500'
@@ -203,7 +204,7 @@ export const ProductDetails: React.FC = () => {
               </button>
               <span className="w-10 text-center text-sm font-bold text-slate-900">{quantity}</span>
               <button
-                onClick={() => setQuantity((q) => Math.min(Math.max(1, product.stock), q + 1))}
+                onClick={() => setQuantity((q) => Math.min(Math.max(1, availableStock), q + 1))}
                 className="p-2.5 text-slate-600 hover:text-slate-900 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
