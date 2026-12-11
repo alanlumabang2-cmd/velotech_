@@ -527,6 +527,8 @@ export const InventoryManagementScreen: React.FC = () => {
                 const isOut = p.stock <= 0;
                 const isLow = p.stock > 0 && p.stock <= p.restockLevel;
                 const orgMeta = ORG_MAP[p.organization];
+                const variantSizes = p.sizes.length ? p.sizes : ['Standard'];
+                const variantColors = p.colors.length ? p.colors : ['Default'];
                 return (
                   <React.Fragment key={p.id}>
                   <tr className={isLow || isOut ? 'bg-amber-50/30' : 'hover:bg-slate-50/70'}>
@@ -587,7 +589,7 @@ export const InventoryManagementScreen: React.FC = () => {
                       <div className="rounded-xl border border-slate-200 bg-white p-3">
                         <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 mb-2">Stock by Size & Color</div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-                          {p.sizes.flatMap((size) => p.colors.map((color) => {
+                          {variantSizes.flatMap((size) => variantColors.map((color) => {
                             const key = `${size}::${color}`;
                             const rowKey = `${p.id}::${key}`;
                             const quantity = p.variantStock?.[key] ?? 0;
