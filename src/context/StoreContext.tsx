@@ -306,6 +306,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, []);
 
+  useEffect(() => {
+    if (!isAuthenticated || role !== 'admin' || !isSupabaseConfigured) return;
+    const refreshNotifications = () => {
+      void fetchAdminNotificationsRemote()
+        .then(setAdminNotifications)
+        .catch((error) => console.warn('Admin notification refresh failed:', error));
+    };
+    refreshNotifications();
+    const intervalId = window.setInterval(refreshNotifications, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [isAuthenticated, role]);
+
   const setScreen = (nextScreen: ScreenId) => {
     const protectedCustomerScreens: ScreenId[] = [
       'cart',
