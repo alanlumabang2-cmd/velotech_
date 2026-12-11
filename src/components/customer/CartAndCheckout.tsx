@@ -516,7 +516,7 @@ export const CustomerOrdersScreen: React.FC = () => {
                             : 'bg-amber-100 text-amber-700'
                         }`}
                       >
-                        {ord.paymentStatus}
+                        {ord.paymentStatus === 'Pending' && ['GCash', 'PayMaya', 'Go-Tyme'].includes(ord.paymentMethod) ? 'Pending Verification' : ord.paymentStatus}
                       </span>
                     </td>
                     <td className="px-5 py-3.5">
@@ -587,6 +587,8 @@ export const CustomerOrdersScreen: React.FC = () => {
                 <span className="text-slate-500">Payment Method</span>
                 <span className="font-semibold">{selectedOrder.paymentMethod}</span>
               </div>
+              {selectedOrder.paymentReference && <div className="flex justify-between gap-3"><span className="text-slate-500">Receipt / Reference No.</span><span className="font-semibold text-right break-all">{selectedOrder.paymentReference}</span></div>}
+              <div className="flex justify-between"><span className="text-slate-500">Payment Status</span><span className="font-bold">{selectedOrder.paymentStatus === 'Pending' && ['GCash', 'PayMaya', 'Go-Tyme'].includes(selectedOrder.paymentMethod) ? 'Pending Verification' : selectedOrder.paymentStatus}</span></div>
               <div className="flex justify-between text-sm font-extrabold pt-2 border-t border-slate-200">
                 <span>Total</span>
                 <span>{formatCurrency(selectedOrder.total, adminSettings.currency)}</span>
