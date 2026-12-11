@@ -92,6 +92,7 @@ export function mapOrderRow(row: any, items: OrderItem[]): Order {
     shippingFee: Number(row.shipping_fee),
     total: Number(row.total),
     paymentMethod: row.payment_method as PaymentMethod,
+    paymentReference: row.payment_reference ?? '',
     paymentStatus: row.payment_status as PaymentStatus,
     orderStatus: row.order_status as OrderStatus,
     orderDate: row.order_date,
@@ -441,6 +442,7 @@ export async function placeOrderRemote(payload: {
   customerPhone: string;
   deliveryAddress: string;
   paymentMethod: PaymentMethod;
+  paymentReference: string;
 }): Promise<string | null> {
   if (!supabase) return null;
   const { data, error } = await supabase.rpc('place_order', {
@@ -449,6 +451,7 @@ export async function placeOrderRemote(payload: {
     p_customer_phone: payload.customerPhone,
     p_delivery_address: payload.deliveryAddress,
     p_payment_method: payload.paymentMethod,
+    p_payment_reference: payload.paymentReference,
   });
   if (error) throw error;
   return typeof data === 'string' ? data : null;
