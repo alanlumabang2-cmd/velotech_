@@ -58,7 +58,6 @@ interface PersistedState {
   customers: Customer[];
   orders: Order[];
   transactions: Transaction[];
-  adminNotifications: AdminNotification[];
   cart: CartItem[];
   adminSettings: AdminSettings;
   activeCustomerId: string;
@@ -139,6 +138,7 @@ interface StoreContextValue {
   customers: Customer[];
   orders: Order[];
   transactions: Transaction[];
+  adminNotifications: AdminNotification[];
   cart: CartItem[];
   adminSettings: AdminSettings;
   activeCustomer: Customer;
