@@ -183,7 +183,7 @@ export const CheckoutScreen: React.FC = () => {
   const [customerEmail, setCustomerEmail] = useState(activeCustomer.email);
   const [customerPhone, setCustomerPhone] = useState(activeCustomer.phone);
   const [deliveryAddress, setDeliveryAddress] = useState(activeCustomer.address);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('GCash / E-Wallet');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('GCash');
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
   useEffect(() => {
@@ -289,8 +289,10 @@ export const CheckoutScreen: React.FC = () => {
             <div className="grid sm:grid-cols-2 gap-3">
               {(
                 [
-                  'GCash / E-Wallet',
-                  'Cash on Delivery',
+                  'GCash',
+                  'PayMaya',
+                  'Cash On Delivery',
+                  'Go-Tyme',
                 ] as PaymentMethod[]
               ).map((method) => (
                 <label
