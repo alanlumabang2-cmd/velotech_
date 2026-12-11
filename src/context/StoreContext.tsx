@@ -734,7 +734,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     customerPhone: string;
     deliveryAddress: string;
     paymentMethod: PaymentMethod;
-    paymentReference: string;
   }): Promise<Order | null> => {
     if (cart.length === 0) return null;
 
