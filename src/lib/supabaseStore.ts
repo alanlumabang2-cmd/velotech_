@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import {
   AdminSettings,
+  AdminNotification,
   CartItem,
   Customer,
   Order,
@@ -48,6 +49,7 @@ export function mapProductRow(row: any, reviews: ProductReview[] = []): Product 
     description: row.description ?? '',
     price: Number(row.price),
     stock: Number(row.stock),
+    variantStock: (row.variant_stock ?? {}) as Record<string, number>,
     soldQuantity: Number(row.sold_quantity ?? 0),
     restockLevel: Number(row.restock_level ?? 5),
     image: row.image,
@@ -279,6 +281,7 @@ export async function fetchAuthenticatedData(userId: string, role: UserRole) {
     cart,
     orders,
     transactions,
+    adminNotifications: role === 'admin' ? (await fetchAdminNotificationsRemote()) : [],
     adminSettings,
   };
 }
@@ -344,6 +347,7 @@ export async function upsertProductRemote(product: Product) {
     colors: product.colors,
     status: product.status,
     featured: Boolean(product.featured),
+    variant_stock: product.variantStock ?? {},
   });
 }
 
@@ -357,12 +361,15 @@ export async function deleteProductRemote(productId: string) {
   await supabase.from('products').delete().eq('id', productId);
 }
 
-export async function restockProductRemote(productId: string, amount: number) {
+export async function restockProductRemote(productId: string, amount: number, size?: string, color?: string) {
   if (!supabase) return;
-  await supabase.rpc('restock_product', {
+  const { error } = await supabase.rpc('restock_product', {
     p_product_id: productId,
     p_amount: amount,
+    p_size: size ?? null,
+    p_color: color ?? null,
   });
+  if (error) throw error;
 }
 
 export async function upsertSupplierRemote(supplier: Supplier) {
@@ -433,6 +440,40 @@ export async function addReviewRemote(
     rating: review.rating,
     comment: review.comment,
   });
+}
+
+
+export async function cancelCustomerOrderRemote(orderId: string) {
+  if (!supabase) return;
+  const { error } = await supabase.rpc('cancel_customer_order', { p_order_id: orderId });
+  if (error) throw error;
+}
+
+export async function fetchAdminNotificationsRemote(): Promise<AdminNotification[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('admin_notifications')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(30);
+  if (error) throw error;
+  return (data ?? []).map((row: any) => ({
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    message: row.message,
+    orderId: row.order_id ?? null,
+    customerId: row.customer_id ?? null,
+    isRead: Boolean(row.is_read),
+    createdAt: row.created_at,
+  }));
+}
+
+export async function markAdminNotificationReadRemote(notificationId: string) {
+  if (!supabase) return;
+  const { error } = await supabase.from('admin_notifications')
+    .update({ is_read: true }).eq('id', notificationId);
+  if (error) throw error;
 }
 
 export async function placeOrderRemote(payload: {
