@@ -383,7 +383,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customers,
         orders,
         transactions,
-        adminNotifications,
+
         cart,
         adminSettings,
         activeCustomerId,
