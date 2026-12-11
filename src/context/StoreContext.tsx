@@ -879,9 +879,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           .filter((it) => it.productId === p.id)
           .reduce((s, it) => s + it.quantity, 0);
         if (orderedQty === 0) return p;
+        const variantStock = { ...(p.variantStock ?? {}) };
+        orderItems.filter((it) => it.productId === p.id).forEach((it) => {
+          const key = `${it.selectedSize}::${it.selectedColor}`;
+          if (key in variantStock) variantStock[key] = Math.max(0, (variantStock[key] ?? 0) - it.quantity);
+        });
         return {
           ...p,
           stock: Math.max(0, p.stock - orderedQty),
+          variantStock,
           soldQuantity: p.soldQuantity + orderedQty,
         };
       })
