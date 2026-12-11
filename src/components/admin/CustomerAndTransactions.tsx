@@ -355,11 +355,6 @@ export const TransactionManagementScreen: React.FC = () => {
               </button>
             </div>
 
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs space-y-1">
-              <div className="font-bold text-slate-900">Payment reference submitted</div>
-              <div className="text-slate-700">{linkedOrder.paymentReference || 'No receipt/reference number submitted (Cash On Delivery or legacy order).'}</div>
-              {linkedOrder.paymentReference && <p className="text-amber-800">Check the payment in the corresponding wallet/bank account before changing the status to Paid.</p>}
-            </div>
             <div className="space-y-2">
               {linkedOrder.items.map((it, idx) => (
                 <div key={idx} className="p-3 rounded-2xl bg-slate-50 flex items-center gap-3 text-xs">
