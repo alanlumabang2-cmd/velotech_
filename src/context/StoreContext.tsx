@@ -734,6 +734,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     customerPhone: string;
     deliveryAddress: string;
     paymentMethod: PaymentMethod;
+    paymentReference: string;
   }): Promise<Order | null> => {
     if (cart.length === 0) return null;
 
@@ -805,8 +806,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    const paymentStatus: PaymentStatus =
-      (['Cash On Delivery', 'Cash on Delivery'].includes(payload.paymentMethod)) ? 'Pending' : 'Paid';
+    // Every method starts as Pending until the admin verifies payment or confirms COD collection.
+    const paymentStatus: PaymentStatus = 'Pending';
 
     const newOrder: Order = {
       id: orderId,
@@ -820,8 +821,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       shippingFee,
       total,
       paymentMethod: payload.paymentMethod,
+      paymentReference: payload.paymentReference,
       paymentStatus,
-      orderStatus: paymentStatus === 'Paid' ? 'Processing' : 'Pending',
+      orderStatus: 'Pending',
       orderDate: today,
       createdAt: new Date().toISOString(),
     };
@@ -840,7 +842,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       amount: total,
       paymentMethod: payload.paymentMethod,
       date: today,
-      status: paymentStatus === 'Paid' ? 'Completed' : 'Pending',
+      status: 'Pending',
     };
 
     // Centralized DB Sync: Deduct stock & update soldQuantity
