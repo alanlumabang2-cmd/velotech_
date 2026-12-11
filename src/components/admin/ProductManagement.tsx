@@ -242,6 +242,17 @@ export const ProductManagementScreen: React.FC = () => {
   );
 };
 
+const makeInitialVariantStock = (product?: import('../../types').Product | null) => {
+  const sizes = product?.sizes?.length ? product.sizes : ['S', 'M', 'L'];
+  const colors = product?.colors?.length ? product.colors : ['Matte Black', 'Emerald Green'];
+  const pairs = sizes.flatMap((size) => colors.map((color) => `${size}::${color}`));
+  if (product?.variantStock && Object.keys(product.variantStock).length) return product.variantStock;
+  const total = product?.stock ?? 15;
+  return Object.fromEntries(pairs.map((key, index) => [
+    key, Math.floor(total / pairs.length) + (index < total % pairs.length ? 1 : 0),
+  ]));
+};
+
 export const AddEditProductScreen: React.FC = () => {
   const {
     products,
@@ -271,7 +282,6 @@ export const AddEditProductScreen: React.FC = () => {
   );
   const [description, setDescription] = useState(existing?.description ?? '');
   const [price, setPrice] = useState(existing ? String(existing.price) : '15000');
-  const [stock, setStock] = useState(existing ? String(existing.stock) : '15');
   const [restockLevel, setRestockLevel] = useState(
     existing ? String(existing.restockLevel) : '5'
   );
@@ -285,6 +295,10 @@ export const AddEditProductScreen: React.FC = () => {
   const [colorsText, setColorsText] = useState(
     existing?.colors.join(', ') ?? 'Matte Black, Emerald Green'
   );
+  const [variantStock, setVariantStock] = useState<Record<string, number>>(() => makeInitialVariantStock(existing));
+  const sizeOptions = sizesText.split(',').map((value) => value.trim()).filter(Boolean);
+  const colorOptions = colorsText.split(',').map((value) => value.trim()).filter(Boolean);
+  const totalVariantStock = sizeOptions.flatMap((size) => colorOptions.map((color) => variantStock[`${size}::${color}`] ?? 0)).reduce((sum, qty) => sum + qty, 0);
   const [specsText, setSpecsText] = useState(
     existing
       ? Object.entries(existing.specifications)
@@ -312,6 +326,12 @@ export const AddEditProductScreen: React.FC = () => {
     });
 
     const chosenSupplier = suppliers.find((s) => s.id === supplierId) ?? suppliers[0];
+    const sizes = sizeOptions;
+    const colors = colorOptions;
+    const savedVariantStock = Object.fromEntries(sizes.flatMap((size) => colors.map((color) => {
+      const key = `${size}::${color}`;
+      return [key, Math.max(0, Math.floor(variantStock[key] ?? 0))];
+    })));
 
     saveProduct(
       {
@@ -325,18 +345,13 @@ export const AddEditProductScreen: React.FC = () => {
         supplierName: chosenSupplier?.name ?? 'Apex Trail Distribution PH',
         description: description.trim(),
         price: Math.max(1, Number(price) || 0),
-        stock: Math.max(0, Math.floor(Number(stock) || 0)),
+        stock: Object.values(savedVariantStock).reduce((sum, qty) => sum + qty, 0),
+        variantStock: savedVariantStock,
         restockLevel: Math.max(1, Math.floor(Number(restockLevel) || 5)),
         image,
         specifications,
-        sizes: sizesText
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        colors: colorsText
-          .split(',')
-          .map((c) => c.trim())
-          .filter(Boolean),
+        sizes,
+        colors,
         status,
       },
       existing?.id
@@ -449,17 +464,6 @@ export const AddEditProductScreen: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Stock Qty</label>
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  value={stock}
-                  onChange={(e) => setStock(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Restock Alert</label>
                 <input
                   required
@@ -469,6 +473,24 @@ export const AddEditProductScreen: React.FC = () => {
                   onChange={(e) => setRestockLevel(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div><h3 className="text-sm font-extrabold text-slate-900">Size & Color Stock</h3><p className="text-[11px] text-slate-500">Set the available quantity for every size and color combination.</p></div>
+                <span className="text-xs font-bold text-emerald-800">Total: {totalVariantStock}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {sizeOptions.flatMap((size) => colorOptions.map((color) => {
+                  const key = `${size}::${color}`;
+                  return <label key={key} className="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                    <span className="font-semibold text-slate-700">{size} / {color}</span>
+                    <input type="number" min="0" value={variantStock[key] ?? 0}
+                      onChange={(e) => setVariantStock((prev) => ({ ...prev, [key]: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
+                      className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold" />
+                  </label>;
+                }))}
               </div>
             </div>
 
