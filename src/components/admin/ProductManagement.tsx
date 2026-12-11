@@ -290,10 +290,10 @@ export const AddEditProductScreen: React.FC = () => {
   );
   const [image, setImage] = useState(existing?.image ?? '/images/mtb-hardtail.jpg');
   const [sizesText, setSizesText] = useState(
-    existing?.sizes.join(', ') ?? 'S, M, L'
+    existing?.sizes?.length ? existing.sizes.join(', ') : 'S, M, L'
   );
   const [colorsText, setColorsText] = useState(
-    existing?.colors.join(', ') ?? 'Matte Black, Emerald Green'
+    existing?.colors?.length ? existing.colors.join(', ') : 'Matte Black, Emerald Green'
   );
   const [variantStock, setVariantStock] = useState<Record<string, number>>(() => makeInitialVariantStock(existing));
   const sizeOptions = sizesText.split(',').map((value) => value.trim()).filter(Boolean);
