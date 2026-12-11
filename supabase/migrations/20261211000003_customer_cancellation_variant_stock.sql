@@ -39,6 +39,8 @@ drop policy if exists "admin_notifications_admin_update" on public.admin_notific
 create policy "admin_notifications_admin_update" on public.admin_notifications
   for update to authenticated using (private.is_admin()) with check (private.is_admin());
 grant select, update on public.admin_notifications to authenticated;
+create index if not exists idx_admin_notifications_created_at on public.admin_notifications (created_at desc);
+create index if not exists idx_admin_notifications_customer_id on public.admin_notifications (customer_id);
 
 create or replace function public.place_order(
   p_customer_name text, p_customer_email text, p_customer_phone text,
