@@ -161,6 +161,7 @@ interface StoreContextValue {
     customerPhone: string;
     deliveryAddress: string;
     paymentMethod: PaymentMethod;
+    paymentReference: string;
   }) => Promise<Order | null>;
   addReview: (productId: string, review: Omit<ProductReview, 'id' | 'date'>) => void;
   updateActiveCustomerProfile: (updates: Partial<Customer>) => void;
