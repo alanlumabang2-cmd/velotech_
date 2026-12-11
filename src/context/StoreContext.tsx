@@ -806,7 +806,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const paymentStatus: PaymentStatus =
-      payload.paymentMethod === 'Cash on Delivery' ? 'Pending' : 'Paid';
+      (['Cash On Delivery', 'Cash on Delivery'].includes(payload.paymentMethod)) ? 'Pending' : 'Paid';
 
     const newOrder: Order = {
       id: orderId,
