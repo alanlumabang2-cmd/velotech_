@@ -53,7 +53,7 @@ export interface Product {
   description: string;
   price: number;
   stock: number;
-  variantStock: Record<string, number>;
+  variantStock?: Record<string, number>;
   soldQuantity: number;
   restockLevel: number;
   image: string;
