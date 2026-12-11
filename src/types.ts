@@ -72,6 +72,10 @@ export interface CartItem {
 }
 
 export type PaymentMethod =
+  | 'GCash'
+  | 'PayMaya'
+  | 'Cash On Delivery'
+  | 'Go-Tyme'
   | 'GCash / E-Wallet'
   | 'Cash on Delivery';
 
