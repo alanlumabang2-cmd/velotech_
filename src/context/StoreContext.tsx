@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdminSettings,
+  AdminNotification,
   CartItem,
   Customer,
   Order,
@@ -28,6 +29,9 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   addReviewRemote,
   clearCartRemote,
+  cancelCustomerOrderRemote,
+  fetchAdminNotificationsRemote,
+  markAdminNotificationReadRemote,
   deleteProductRemote,
   fetchAuthenticatedData,
   fetchPublicCatalog,
@@ -54,6 +58,7 @@ interface PersistedState {
   customers: Customer[];
   orders: Order[];
   transactions: Transaction[];
+  adminNotifications: AdminNotification[];
   cart: CartItem[];
   adminSettings: AdminSettings;
   activeCustomerId: string;
@@ -155,6 +160,8 @@ interface StoreContextValue {
   updateCartQuantity: (productId: string, size: string, color: string, delta: number) => void;
   removeFromCart: (productId: string, size: string, color: string) => void;
   clearCart: () => void;
+  cancelOrder: (orderId: string) => Promise<void>;
+  markAdminNotificationRead: (notificationId: string) => void;
   placeOrder: (payload: {
     customerName: string;
     customerEmail: string;
@@ -168,7 +175,7 @@ interface StoreContextValue {
   // Admin Management Actions
   saveProduct: (product: Omit<Product, 'id' | 'soldQuantity' | 'reviews'>, existingId?: string | null) => void;
   deleteOrToggleProduct: (productId: string, mode: 'toggle' | 'delete') => void;
-  restockProduct: (productId: string, amount: number) => void;
+  restockProduct: (productId: string, amount: number, size?: string, color?: string) => void;
   saveSupplier: (supplier: Omit<Supplier, 'id'>, existingId?: string | null) => void;
   toggleSupplierStatus: (supplierId: string) => void;
   toggleCustomerStatus: (customerId: string) => void;
@@ -204,6 +211,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [customers, setCustomers] = useState<Customer[]>(initial.customers);
   const [orders, setOrders] = useState<Order[]>(initial.orders);
   const [transactions, setTransactions] = useState<Transaction[]>(initial.transactions);
+  const [adminNotifications, setAdminNotifications] = useState<AdminNotification[]>([]);
   const [cart, setCart] = useState<CartItem[]>(initial.cart);
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(initial.adminSettings);
   const [activeCustomerId, setActiveCustomerId] = useState<string>(initial.activeCustomerId);
@@ -268,6 +276,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setCart(data.cart);
         setOrders(data.orders);
         setTransactions(data.transactions);
+        setAdminNotifications(data.adminNotifications ?? []);
         if (data.adminSettings) setAdminSettings(data.adminSettings);
       } catch (err) {
         console.warn('Supabase session hydration error:', err);
@@ -362,6 +371,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customers,
         orders,
         transactions,
+        adminNotifications,
         cart,
         adminSettings,
         activeCustomerId,
@@ -384,14 +394,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [customers, activeCustomerId]
   );
 
+  const getVariantStock = (product: Product, size: string, color: string) =>
+    product.variantStock?.[`${size}::${color}`] ?? product.stock;
+
   const commitAddToCart = (productId: string, quantity = 1, size?: string, color?: string) => {
     const product = products.find((p) => p.id === productId);
-    if (!product || product.stock <= 0 || product.status === 'Inactive') {
+    if (!product || product.status === 'Inactive') {
       showToast('This product is currently unavailable.', 'warning');
       return false;
     }
     const chosenSize = size || product.sizes[0] || 'Standard';
     const chosenColor = color || product.colors[0] || 'Default';
+    const variantAvailable = getVariantStock(product, chosenSize, chosenColor);
+    if (variantAvailable <= 0) {
+      showToast('The selected size and color are out of stock.', 'warning');
+      return false;
+    }
 
     setCart((prev) => {
       const existing = prev.find(
@@ -405,7 +423,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           item.productId === productId &&
           item.selectedSize === chosenSize &&
           item.selectedColor === chosenColor
-            ? { ...item, quantity: Math.min(product.stock, item.quantity + quantity) }
+            ? { ...item, quantity: Math.min(variantAvailable, item.quantity + quantity) }
             : item
         );
       }
@@ -413,7 +431,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...prev,
         {
           productId,
-          quantity: Math.min(product.stock, quantity),
+          quantity: Math.min(variantAvailable, quantity),
           selectedSize: chosenSize,
           selectedColor: chosenColor,
         },
@@ -429,7 +447,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         )?.quantity ?? 0;
       void syncCartItemRemote(activeCustomer.id, {
         productId,
-        quantity: Math.min(product.stock, currentQty + quantity),
+        quantity: Math.min(variantAvailable, currentQty + quantity),
         selectedSize: chosenSize,
         selectedColor: chosenColor,
       });
@@ -664,7 +682,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateCartQuantity = (productId: string, size: string, color: string, delta: number) => {
     const product = products.find((p) => p.id === productId);
-    const maxStock = product?.stock ?? 99;
+    const maxStock = product ? getVariantStock(product, size, color) : 99;
     const target = cart.find(
       (item) =>
         item.productId === productId &&
@@ -970,12 +988,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  const restockProduct = (productId: string, amount: number) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? { ...p, stock: p.stock + amount } : p))
-    );
-    if (isSupabaseConfigured) void restockProductRemote(productId, amount);
-    showToast(`Restocked +${amount} units in central inventory.`, 'success');
+  const restockProduct = (productId: string, amount: number, size?: string, color?: string) => {
+    const key = size !== undefined && color !== undefined ? `${size}::${color}` : null;
+    setProducts((prev) => prev.map((p) => {
+      if (p.id !== productId) return p;
+      return { ...p, stock: p.stock + amount,
+        variantStock: key ? { ...(p.variantStock ?? {}), [key]: (p.variantStock?.[key] ?? 0) + amount } : p.variantStock };
+    }));
+    if (isSupabaseConfigured) void restockProductRemote(productId, amount, size, color);
+    showToast(`Restocked +${amount} units${size && color ? ` for ${size} / ${color}` : ''}.`, 'success');
   };
 
   const saveSupplier = (supplierData: Omit<Supplier, 'id'>, existingId?: string | null) => {
@@ -1023,6 +1044,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
     if (isSupabaseConfigured) void toggleCustomerStatusRemote(customerId, nextStatus);
     showToast('Customer account status updated.', 'success');
+  };
+
+  const cancelOrder = async (orderId: string) => {
+    const target = orders.find((o) => o.id === orderId && o.customerId === activeCustomer.id);
+    if (!target) throw new Error('Order not found.');
+    if (!['Pending', 'Processing'].includes(target.orderStatus)) throw new Error('This order can no longer be cancelled. Please contact the store.');
+    if (isSupabaseConfigured) await cancelCustomerOrderRemote(orderId);
+    setOrders((prev) => prev.map((o) => o.id === orderId ? { ...o, orderStatus: 'Cancelled' } : o));
+    setProducts((prev) => prev.map((p) => {
+      const restore = target.items.filter((it) => it.productId === p.id);
+      if (!restore.length) return p;
+      const qty = restore.reduce((sum, it) => sum + it.quantity, 0);
+      const variantStock = { ...(p.variantStock ?? {}) };
+      restore.forEach((it) => {
+        const key = `${it.selectedSize}::${it.selectedColor}`;
+        if (key in variantStock) variantStock[key] = (variantStock[key] ?? 0) + it.quantity;
+      });
+      return { ...p, stock: p.stock + qty, variantStock };
+    }));
+    if (!isSupabaseConfigured) setAdminNotifications((prev) => [{
+      id: `local-${Date.now()}`, type: 'order_cancellation',
+      title: 'Customer cancellation request',
+      message: `${target.customerName} cancelled order ${orderId}. Review the order details.`,
+      orderId, customerId: target.customerId, isRead: false, createdAt: new Date().toISOString(),
+    }, ...prev]);
+    showToast(`Order ${orderId} has been cancelled.`, 'success');
+  };
+
+  const markAdminNotificationRead = (notificationId: string) => {
+    setAdminNotifications((prev) => prev.map((n) => n.id === notificationId ? { ...n, isRead: true } : n));
+    if (isSupabaseConfigured) void markAdminNotificationReadRemote(notificationId);
   };
 
   const updateOrderAndTransactionStatus = (
@@ -1116,6 +1168,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         removeFromCart,
         clearCart,
         placeOrder,
+        cancelOrder,
+        markAdminNotificationRead,
         addReview,
         updateActiveCustomerProfile,
         saveProduct,
