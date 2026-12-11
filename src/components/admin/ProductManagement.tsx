@@ -476,24 +476,6 @@ export const AddEditProductScreen: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div><h3 className="text-sm font-extrabold text-slate-900">Size & Color Stock</h3><p className="text-[11px] text-slate-500">Set the available quantity for every size and color combination.</p></div>
-                <span className="text-xs font-bold text-emerald-800">Total: {totalVariantStock}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {sizeOptions.flatMap((size) => colorOptions.map((color) => {
-                  const key = `${size}::${color}`;
-                  return <label key={key} className="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
-                    <span className="font-semibold text-slate-700">{size} / {color}</span>
-                    <input type="number" min="0" value={variantStock[key] ?? 0}
-                      onChange={(e) => setVariantStock((prev) => ({ ...prev, [key]: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
-                      className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold" />
-                  </label>;
-                }))}
-              </div>
-            </div>
-
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">SKU</label>
               <input
@@ -534,6 +516,24 @@ export const AddEditProductScreen: React.FC = () => {
                 onChange={(e) => setColorsText(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
+            </div>
+
+            <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div><h3 className="text-sm font-extrabold text-slate-900">Size & Color Stock</h3><p className="text-[11px] text-slate-500">Set the available quantity for every size and color combination.</p></div>
+                <span className="text-xs font-bold text-emerald-800">Total: {totalVariantStock}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {sizeOptions.flatMap((size) => colorOptions.map((color) => {
+                  const key = `${size}::${color}`;
+                  return <label key={key} className="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2 text-xs">
+                    <span className="font-semibold text-slate-700">{size} / {color}</span>
+                    <input type="number" min="0" value={variantStock[key] ?? 0}
+                      onChange={(e) => setVariantStock((prev) => ({ ...prev, [key]: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
+                      className="w-20 px-2 py-1.5 rounded-lg border border-slate-200 text-right font-bold" />
+                  </label>;
+                }))}
+              </div>
             </div>
 
             <div className="sm:col-span-2">
