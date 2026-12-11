@@ -208,14 +208,15 @@ export const TransactionManagementScreen: React.FC = () => {
   } = useStore();
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'Completed' | 'Pending' | 'Refunded'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'Completed' | 'Pending' | 'Refunded' | 'Cancelled'>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentMethod>('all');
   const [selectedTxn, setSelectedTxn] = useState<Transaction | null>(null);
 
+  const cancelledOrderIds = useMemo(() => new Set(orders.filter((o) => o.orderStatus === 'Cancelled').map((o) => o.id)), [orders]);
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
       if (selectedOrg !== 'all' && !t.organizations.includes(selectedOrg)) return false;
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (statusFilter !== 'all' && (cancelledOrderIds.has(t.orderId) ? 'Cancelled' : t.status) !== statusFilter) return false;
       if (paymentFilter !== 'all' && t.paymentMethod !== paymentFilter) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
@@ -228,7 +229,7 @@ export const TransactionManagementScreen: React.FC = () => {
       }
       return true;
     });
-  }, [transactions, selectedOrg, statusFilter, paymentFilter, search]);
+  }, [transactions, selectedOrg, statusFilter, paymentFilter, search, cancelledOrderIds]);
 
   const linkedOrder = selectedTxn
     ? orders.find((o) => o.id === selectedTxn.orderId)
@@ -276,6 +277,7 @@ export const TransactionManagementScreen: React.FC = () => {
           <option value="Completed">Completed</option>
           <option value="Pending">Pending</option>
           <option value="Refunded">Refunded</option>
+          <option value="Cancelled">Cancelled</option>
         </select>
       </div>
 
@@ -312,14 +314,16 @@ export const TransactionManagementScreen: React.FC = () => {
                   <td className="px-4 py-3">
                     <span
                       className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
-                        t.status === 'Completed'
+                        cancelledOrderIds.has(t.orderId)
+                          ? 'bg-rose-100 text-rose-700'
+                          : t.status === 'Completed'
                           ? 'bg-emerald-100 text-emerald-700'
                           : t.status === 'Refunded'
                           ? 'bg-rose-100 text-rose-700'
                           : 'bg-amber-100 text-amber-700'
                       }`}
                     >
-                      {t.status}
+                      {cancelledOrderIds.has(t.orderId) ? 'Cancelled' : t.status}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
