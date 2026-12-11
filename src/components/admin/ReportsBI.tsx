@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Calendar,
@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { HISTORICAL_MONTHLY_SALES } from '../../data/initialDatabase';
+import { supabase } from '../../lib/supabase';
 import { ORG_MAP, ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId } from '../../types';
 import { exportToCsv, formatCurrency, formatNumber } from '../../utils/format';
@@ -27,7 +28,8 @@ type ReportTab =
   | 'inventory'
   | 'customer'
   | 'transaction'
-  | 'org-performance';
+  | 'org-performance'
+  | 'five-year-history';
 
 const REPORT_TABS: { id: ReportTab; label: string }[] = [
   { id: 'daily-sales', label: 'Daily Sales Report' },
@@ -40,7 +42,18 @@ const REPORT_TABS: { id: ReportTab; label: string }[] = [
   { id: 'customer', label: 'Customer Report' },
   { id: 'transaction', label: 'Transaction Report' },
   { id: 'org-performance', label: 'Organization Performance Report' },
+  { id: 'five-year-history', label: '5-Year Historical Dataset' },
 ];
+
+interface HistoricalSalesRow {
+  month_start: string;
+  organization: OrganizationId;
+  revenue: number;
+  units_sold: number;
+  order_count: number;
+  target_revenue: number;
+  dataset_source: 'synthetic_demo';
+}
 
 export const ReportsBIScreen: React.FC = () => {
   const {
@@ -53,9 +66,36 @@ export const ReportsBIScreen: React.FC = () => {
     showToast,
   } = useStore();
 
-  const [activeReport, setActiveReport] = useState<ReportTab>('org-performance');
-  const [dateFrom, setDateFrom] = useState('2026-12-01');
+  const [activeReport, setActiveReport] = useState<ReportTab>('five-year-history');
+  const [dateFrom, setDateFrom] = useState('2022-01-01');
   const [dateTo, setDateTo] = useState('2026-12-31');
+  const [historicalRows, setHistoricalRows] = useState<HistoricalSalesRow[]>([]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void supabase
+      .from('bi_historical_sales')
+      .select('month_start, organization, revenue, units_sold, order_count, target_revenue, dataset_source')
+      .gte('month_start', '2022-01-01')
+      .lte('month_start', '2026-12-31')
+      .order('month_start', { ascending: true })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          console.error('Unable to load the five-year BI dataset:', error.message);
+          return;
+        }
+        setHistoricalRows((data ?? []).map((row) => ({
+          ...row,
+          revenue: Number(row.revenue),
+          units_sold: Number(row.units_sold),
+          order_count: Number(row.order_count),
+          target_revenue: Number(row.target_revenue),
+        })) as HistoricalSalesRow[]);
+      });
+    return () => { active = false; };
+  }, []);
 
   const cur = adminSettings.currency;
 
@@ -78,7 +118,7 @@ export const ReportsBIScreen: React.FC = () => {
   const orgPerformance = useMemo(() => {
     return ORGANIZATIONS.map((org) => {
       const orgProds = products.filter((p) => p.organization === org.id);
-      const histRev = HISTORICAL_MONTHLY_SALES.reduce((s, m) => s + m[org.id], 0);
+      const histRev = historicalRows.filter((row) => row.organization === org.id).reduce((sum, row) => sum + row.revenue, 0);
       const liveRev = orders.reduce(
         (s, o) =>
           s +
@@ -100,7 +140,7 @@ export const ReportsBIScreen: React.FC = () => {
         totalRevenue: histRev + liveRev,
       };
     });
-  }, [products, orders]);
+  }, [products, orders, historicalRows]);
 
   // Daily Sales Aggregation
   const dailySeries = useMemo(() => {
@@ -131,28 +171,50 @@ export const ReportsBIScreen: React.FC = () => {
     ];
   }, [filteredOrders]);
 
-  // Monthly Sales Series
+  // Five-year monthly historical sales series (synthetic demo dataset).
+  const filteredHistoricalRows = useMemo(
+    () => historicalRows.filter((row) =>
+      row.month_start >= dateFrom.slice(0, 7) + '-01' &&
+      row.month_start <= dateTo.slice(0, 7) + '-31' &&
+      (selectedOrg === 'all' || row.organization === selectedOrg)
+    ),
+    [historicalRows, dateFrom, dateTo, selectedOrg]
+  );
+
   const monthlySeries = useMemo(() => {
-    const decLive = ORGANIZATIONS.reduce((acc, org) => {
-      acc[org.id] = orders.reduce(
-        (s, o) =>
-          s +
-          o.items
-            .filter((it) => it.organization === org.id)
-            .reduce((a, it) => a + it.unitPrice * it.quantity, 0),
-        0
-      );
-      return acc;
-    }, {} as Record<OrganizationId, number>);
-    const all = [...HISTORICAL_MONTHLY_SALES, { month: 'Dec', ...decLive }];
-    return all.map((m) => ({
-      label: m.month,
-      value:
-        selectedOrg === 'all'
-          ? m['mountain-bikes'] + m['bmx-bikes'] + m['bike-parts'] + m['cycling-accessories']
-          : m[selectedOrg],
+    const grouped = new Map<string, number>();
+    filteredHistoricalRows.forEach((row) => {
+      const month = row.month_start.slice(0, 7);
+      grouped.set(month, (grouped.get(month) ?? 0) + row.revenue);
+    });
+    if (grouped.size === 0) {
+      return HISTORICAL_MONTHLY_SALES.map((row) => ({
+        label: row.month,
+        value: selectedOrg === 'all'
+          ? row['mountain-bikes'] + row['bmx-bikes'] + row['bike-parts'] + row['cycling-accessories']
+          : row[selectedOrg],
+      }));
+    }
+    return Array.from(grouped.entries()).sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, value]) => ({ label: month, value }));
+  }, [filteredHistoricalRows, selectedOrg]);
+
+  const yearlyHistoricalSeries = useMemo(() => {
+    const years = new Map<number, { revenue: number; target: number; units: number; orders: number }>();
+    filteredHistoricalRows.forEach((row) => {
+      const year = Number(row.month_start.slice(0, 4));
+      const current = years.get(year) ?? { revenue: 0, target: 0, units: 0, orders: 0 };
+      current.revenue += row.revenue;
+      current.target += row.target_revenue;
+      current.units += row.units_sold;
+      current.orders += row.order_count;
+      years.set(year, current);
+    });
+    return Array.from(years.entries()).sort(([a], [b]) => a - b).map(([year, value]) => ({
+      label: String(year), value: value.revenue, secondaryValue: value.target,
+      units: value.units, orders: value.orders,
     }));
-  }, [orders, selectedOrg]);
+  }, [filteredHistoricalRows]);
 
   const bestBicycles = useMemo(
     () =>
@@ -177,7 +239,13 @@ export const ReportsBIScreen: React.FC = () => {
 
   const handleExportCsv = () => {
     const filePrefix = `velotech-${activeReport}-${new Date().toISOString().slice(0, 10)}.csv`;
-    if (activeReport === 'org-performance') {
+    if (activeReport === 'five-year-history') {
+      exportToCsv(
+        filePrefix,
+        ['Year', 'Revenue (PHP)', 'Target Revenue (PHP)', 'Units Sold', 'Order Count', 'Dataset Type'],
+        yearlyHistoricalSeries.map((row) => [row.label, row.value, row.secondaryValue, row.units, row.orders, 'Synthetic demo data'])
+      );
+    } else if (activeReport === 'org-performance') {
       exportToCsv(
         filePrefix,
         ['Organization', 'SKUs', 'Units Sold', 'Current Stock', '6-Month Revenue (PHP)'],
@@ -315,12 +383,54 @@ export const ReportsBIScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Five-year historical dataset overview */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">Five-Year Historical Sales Dataset</h2>
+            <p className="text-xs text-slate-500">January 2022 – December 2026 · Monthly records across all four organizations</p>
+          </div>
+          <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-[10px] font-bold">SIMULATED DEMO DATA</span>
+        </div>
+        <div className="grid lg:grid-cols-2 gap-5">
+          <div>
+            <h3 className="text-sm font-bold text-slate-800 mb-1">Annual Revenue vs Target</h3>
+            <p className="text-xs text-slate-500 mb-3">Yearly totals for the selected organization filter</p>
+            <InteractiveBarChart data={yearlyHistoricalSeries} currency={cur} primaryLabel="Revenue" secondaryLabel="Target" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
+            <p className="text-xs text-slate-500 mb-3">60 months of historical revenue</p>
+            <InteractiveAreaChart data={monthlySeries} currency={cur} />
+          </div>
+        </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-100">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+              <tr><th className="px-3 py-2.5">Year</th><th className="px-3 py-2.5">Revenue</th><th className="px-3 py-2.5">Target</th><th className="px-3 py-2.5">Units Sold</th><th className="px-3 py-2.5">Orders</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {yearlyHistoricalSeries.map((row) => (
+                <tr key={row.label}>
+                  <td className="px-3 py-2.5 font-bold text-slate-800">{row.label}</td>
+                  <td className="px-3 py-2.5 font-semibold text-emerald-700">{formatCurrency(row.value, cur)}</td>
+                  <td className="px-3 py-2.5">{formatCurrency(row.secondaryValue ?? 0, cur)}</td>
+                  <td className="px-3 py-2.5">{formatNumber(row.units ?? 0)}</td>
+                  <td className="px-3 py-2.5">{formatNumber(row.orders ?? 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] text-slate-400">Historical values are generated for academic demonstration and BI testing. They are not verified VeloTech sales transactions.</p>
+      </div>
+
       {/* Executive Sales Overview & Organization Comparison (Moved from Dashboard) */}
       <div className="grid lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Sales Overview Trend (H2 2026)</h2>
+              <h2 className="text-base font-bold text-slate-900">Sales Overview Trend (2022–2026)</h2>
               <p className="text-xs text-slate-500">
                 Monthly sales trajectory {selectedOrg === 'all' ? 'across all 4 organizations' : `for ${ORG_MAP[selectedOrg].name}`}
               </p>
@@ -336,7 +446,7 @@ export const ReportsBIScreen: React.FC = () => {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900">Sales by Product Organization</h2>
-              <p className="text-xs text-slate-500">Consolidated 6-month comparison</p>
+              <p className="text-xs text-slate-500">Consolidated five-year comparison</p>
             </div>
           </div>
           <InteractiveBarChart
@@ -374,10 +484,10 @@ export const ReportsBIScreen: React.FC = () => {
           <div className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
               <h2 className="text-base font-bold text-slate-900 mb-1">
-                Organization Revenue Comparison (H2 2026)
+                Organization Revenue Comparison (2022–2026)
               </h2>
               <p className="text-xs text-slate-500 mb-3">
-                Consolidated 6-month revenue performance across all 4 product organizations
+                Consolidated five-year revenue performance across all 4 product organizations
               </p>
               <InteractiveBarChart
                 data={orgPerformance.map((o) => ({
@@ -413,7 +523,7 @@ export const ReportsBIScreen: React.FC = () => {
                   <th className="px-4 py-3">Units Sold</th>
                   <th className="px-4 py-3">Stock on Hand</th>
                   <th className="px-4 py-3">Inventory Valuation</th>
-                  <th className="px-4 py-3">Total Revenue (H2)</th>
+                  <th className="px-4 py-3">Total Revenue (2022–2026)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -492,7 +602,7 @@ export const ReportsBIScreen: React.FC = () => {
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
             <h2 className="text-base font-bold text-slate-900 mb-1">Monthly Sales Trend Report</h2>
-            <p className="text-xs text-slate-500 mb-3">6-month revenue trajectory (Jul – Dec 2026)</p>
+            <p className="text-xs text-slate-500 mb-3">Five-year revenue trajectory (Jan 2022 – Dec 2026)</p>
             <InteractiveAreaChart data={monthlySeries} currency={cur} />
           </div>
         </div>
