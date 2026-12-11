@@ -441,8 +441,18 @@ export const OrderConfirmationScreen: React.FC = () => {
 };
 
 export const CustomerOrdersScreen: React.FC = () => {
-  const { orders, activeCustomer, adminSettings, setScreen } = useStore();
+  const { orders, activeCustomer, adminSettings, setScreen, cancelOrder, showToast } = useStore();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+
+  const handleCancelOrder = async (order: Order) => {
+    if (!window.confirm(`Cancel order ${order.id}? The items will be returned to available inventory.`)) return;
+    try {
+      await cancelOrder(order.id);
+      setSelectedOrder(null);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to cancel this order.', 'warning');
+    }
+  };
 
   const myOrders = orders.filter((o) => o.customerId === activeCustomer.id);
 
@@ -514,12 +524,19 @@ export const CustomerOrdersScreen: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex flex-col sm:flex-row items-end gap-1.5">
                       <button
                         onClick={() => setSelectedOrder(ord)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" /> View Details
                       </button>
+                      {['Pending', 'Processing'].includes(ord.orderStatus) && (
+                        <button onClick={() => handleCancelOrder(ord)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer">
+                          <X className="w-3.5 h-3.5" /> Cancel
+                        </button>
+                      )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -582,6 +599,11 @@ export const CustomerOrdersScreen: React.FC = () => {
                 <span>{formatCurrency(selectedOrder.total, adminSettings.currency)}</span>
               </div>
             </div>
+            {['Pending', 'Processing'].includes(selectedOrder.orderStatus) && (
+              <button onClick={() => handleCancelOrder(selectedOrder)} className="w-full py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-sm font-bold hover:bg-rose-100 cursor-pointer">
+                Cancel This Order
+              </button>
+            )}
           </div>
         </div>
       )}
