@@ -260,8 +260,12 @@ export const TransactionManagementScreen: React.FC = () => {
           className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white"
         >
           <option value="all">All Payment Methods</option>
-          <option value="GCash / E-Wallet">GCash / E-Wallet</option>
-          <option value="Cash on Delivery">Cash on Delivery</option>
+          <option value="GCash">GCash</option>
+          <option value="PayMaya">PayMaya</option>
+          <option value="Cash On Delivery">Cash On Delivery</option>
+          <option value="Go-Tyme">Go-Tyme</option>
+          <option value="GCash / E-Wallet">Legacy: GCash / E-Wallet</option>
+          <option value="Cash on Delivery">Legacy: Cash on Delivery</option>
         </select>
         <select
           value={statusFilter}
