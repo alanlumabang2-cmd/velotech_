@@ -184,6 +184,7 @@ export const CheckoutScreen: React.FC = () => {
   const [customerPhone, setCustomerPhone] = useState(activeCustomer.phone);
   const [deliveryAddress, setDeliveryAddress] = useState(activeCustomer.address);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('GCash');
+  const [paymentReference, setPaymentReference] = useState('');
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
   useEffect(() => {
@@ -215,6 +216,7 @@ export const CheckoutScreen: React.FC = () => {
         customerPhone,
         deliveryAddress,
         paymentMethod,
+        paymentReference: ['GCash', 'PayMaya', 'Go-Tyme'].includes(paymentMethod) ? paymentReference.trim() : '',
       });
     } finally {
       setIsPlacingOrder(false);
@@ -314,6 +316,14 @@ export const CheckoutScreen: React.FC = () => {
                 </label>
               ))}
             </div>
+            {['GCash', 'PayMaya', 'Go-Tyme'].includes(paymentMethod) && (
+              <div className="pt-2 space-y-2">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{paymentMethod} Receipt / Transaction Reference Number</label>
+                <input required value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Enter the reference number from your payment receipt" maxLength={100} className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                <p className="text-[11px] text-amber-700">Your payment will remain Pending Verification until the admin checks your reference number and confirms the payment.</p>
+              </div>
+            )}
+            {paymentMethod === 'Cash On Delivery' && <p className="text-[11px] text-slate-500">Pay when your order is delivered. Only the admin can update the payment status after collection.</p>}
           </div>
         </div>
 
@@ -409,6 +419,7 @@ export const OrderConfirmationScreen: React.FC = () => {
             <span className="text-slate-500">Payment Status</span>
             <span className="font-bold text-emerald-600">{order.paymentStatus}</span>
           </div>
+          {order.paymentReference && <div className="flex justify-between gap-4"><span className="text-slate-500">Receipt / Reference No.</span><span className="font-semibold text-slate-900 text-right break-all">{order.paymentReference}</span></div>}
           <div className="flex justify-between">
             <span className="text-slate-500">Delivery Address</span>
             <span className="font-semibold text-slate-900 text-right max-w-xs">{order.deliveryAddress}</span>
