@@ -519,8 +519,7 @@ export const InventoryManagementScreen: React.FC = () => {
                 <th className="px-4 py-3">Restock Level</th>
                 <th className="px-4 py-3">Sold Qty</th>
                 <th className="px-4 py-3">Stock Status</th>
-                <th className="px-4 py-3 text-right">Quick Restock</th>
-              </tr>
+                              </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((p) => {
@@ -560,32 +559,9 @@ export const InventoryManagementScreen: React.FC = () => {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={1}
-                          aria-label={`Restock quantity for ${p.name}`}
-                          value={restockChoices[p.id] ?? 10}
-                          onChange={(e) =>
-                            setRestockChoices((prev) => ({
-                              ...prev,
-                              [p.id]: Math.max(1, Number(e.target.value) || 0),
-                            }))
-                          }
-                          className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 text-center focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        />
-                        <button
-                          onClick={() => restockProduct(p.id, Math.max(1, restockChoices[p.id] ?? 10))}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5" /> Restock
-                        </button>
-                      </div>
-                    </td>
                   </tr>
                   <tr>
-                    <td colSpan={9} className="px-4 pb-3 pt-0 bg-slate-50/60">
+                    <td colSpan={8} className="px-4 pb-3 pt-0 bg-slate-50/60">
                       <div className="rounded-xl border border-slate-200 bg-white p-3">
                         <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 mb-2">Stock by Size & Color</div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
