@@ -107,6 +107,7 @@ export interface Order {
   shippingFee: number;
   total: number;
   paymentMethod: PaymentMethod;
+  paymentReference?: string;
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
   orderDate: string; // YYYY-MM-DD
