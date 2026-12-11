@@ -53,6 +53,7 @@ export interface Product {
   description: string;
   price: number;
   stock: number;
+  variantStock: Record<string, number>;
   soldQuantity: number;
   restockLevel: number;
   image: string;
@@ -110,6 +111,17 @@ export interface Order {
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
   orderDate: string; // YYYY-MM-DD
+  createdAt: string;
+}
+
+export interface AdminNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  orderId: string | null;
+  customerId: string | null;
+  isRead: boolean;
   createdAt: string;
 }
 
