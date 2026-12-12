@@ -144,7 +144,8 @@ export const InteractiveAreaChart: React.FC<{
   const magnitude = 10 ** Math.floor(Math.log10(peak / 4));
   const step = [1, 2, 2.5, 5, 10].map((n) => n * magnitude).find((n) => n * 4 >= peak) ?? magnitude * 10;
   const maxVal = step * 4;
-  const labelEvery = Math.max(1, Math.ceil(data.length / 8));
+  const labelEvery = Math.max(1, Math.ceil(data.length / 6));
+  const yearOnly = data.length > 24 && data.every((d) => /^\d{4}-\d{2}$/.test(d.label));
   const axisFormat = (value: number) => {
     const amount = isCurrency && currency === 'USD' ? value / 56 : value;
     const prefix = isCurrency ? (currency === 'PHP' ? '₱' : '
@@ -196,13 +197,13 @@ export const InteractiveAreaChart: React.FC<{
             onMouseLeave={() => setHoverIdx(null)}
           >
             <circle cx={p.x} cy={p.y} r={hoverIdx === idx ? 5 : data.length > 24 ? 2 : 4} fill="#fff" stroke={color} strokeWidth="2.5" />
-            {(idx % labelEvery === 0 || (idx === pts.length - 1 && idx % labelEvery >= labelEvery / 2)) && <text
+            {(yearOnly ? idx === 0 || p.label.slice(0, 4) !== pts[idx - 1].label.slice(0, 4) : idx % labelEvery === 0) && <text
               x={p.x}
               y={height - 4}
               textAnchor="middle"
               className="fill-slate-500 text-[11px] font-medium"
             >
-              {p.label}
+              {yearOnly ? p.label.slice(0, 4) : p.label}
             </text>}
           </g>
         ))}
