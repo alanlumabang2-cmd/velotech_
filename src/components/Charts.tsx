@@ -145,10 +145,13 @@ export const InteractiveAreaChart: React.FC<{
   const step = [1, 2, 2.5, 5, 10].map((n) => n * magnitude).find((n) => n * 4 >= peak) ?? magnitude * 10;
   const maxVal = step * 4;
   const labelEvery = Math.max(1, Math.ceil(data.length / 6));
-  const yearOnly = data.length > 24 && data.every((d) => /^\d{4}-\d{2}$/.test(d.label));
+  const yearOf = (label: string) => label.match(/\b20\d{2}\b/)?.[0];
+  const yearOnly = data.length > 24 && data.every((d) => Boolean(yearOf(d.label)));
   const axisFormat = (value: number) => {
     const amount = isCurrency && currency === 'USD' ? value / 56 : value;
-    const prefix = isCurrency ? (currency === 'PHP' ? '₱' : '
+    const prefix = isCurrency ? (currency === 'PHP' ? '₱' : String.fromCharCode(36)) : '';
+    return prefix + new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(amount);
+  };
 
   const pts = data.map((d, i) => {
     const x = padX + (data.length === 1 ? innerW / 2 : (i / (data.length - 1)) * innerW);
@@ -197,13 +200,13 @@ export const InteractiveAreaChart: React.FC<{
             onMouseLeave={() => setHoverIdx(null)}
           >
             <circle cx={p.x} cy={p.y} r={hoverIdx === idx ? 5 : data.length > 24 ? 2 : 4} fill="#fff" stroke={color} strokeWidth="2.5" />
-            {(yearOnly ? idx === 0 || p.label.slice(0, 4) !== pts[idx - 1].label.slice(0, 4) : idx % labelEvery === 0) && <text
+            {(yearOnly ? idx === 0 || yearOf(p.label) !== yearOf(pts[idx - 1].label) : idx % labelEvery === 0) && <text
               x={p.x}
               y={height - 4}
               textAnchor="middle"
               className="fill-slate-500 text-[11px] font-medium"
             >
-              {yearOnly ? p.label.slice(0, 4) : p.label}
+              {yearOnly ? yearOf(p.label) : p.label}
             </text>}
           </g>
         ))}
@@ -212,82 +215,6 @@ export const InteractiveAreaChart: React.FC<{
           <g transform={`translate(${Math.min(width - 200, Math.max(0, pts[hoverIdx].x - 95))}, ${Math.max(4, pts[hoverIdx].y - 42)})`}>
             <rect width="195" height="32" rx="8" fill="#0f172a" />
             <text x="97.5" y="20" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="600">
-              {pts[hoverIdx].label}:{' '}
-              {isCurrency
-                ? formatCurrency(pts[hoverIdx].value, currency)
-                : pts[hoverIdx].value.toLocaleString()}
-            </text>
-          </g>
-        )}
-      </svg>
-    </div>
-  );
-};
-
-) : '';
-    return prefix + new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(amount);
-  };
-
-  const pts = data.map((d, i) => {
-    const x = padX + (data.length === 1 ? innerW / 2 : (i / (data.length - 1)) * innerW);
-    const y = padY + innerH - (d.value / maxVal) * innerH;
-    return { x, y, ...d };
-  });
-
-  const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-  const areaPath = `${linePath} L ${pts[pts.length - 1].x} ${padY + innerH} L ${pts[0].x} ${padY + innerH} Z`;
-
-  return (
-    <div className="relative w-full">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
-        <defs>
-          <linearGradient id="etechAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={color} stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-
-        {[0, 0.25, 0.5, 0.75, 1].map((t, idx) => {
-          const y = padY + innerH * (1 - t);
-          return (
-            <line
-              key={idx}
-              x1={padX}
-              x2={width - padX}
-              y1={y}
-              y2={y}
-              stroke="#e2e8f0"
-              strokeDasharray="4 4"
-            />
-          );
-        })}
-
-        <path d={areaPath} fill="url(#etechAreaGrad)" />
-        <path d={linePath} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-
-        {pts.map((p, idx) => (
-          <g
-            key={p.label}
-            className="cursor-pointer"
-            onMouseEnter={() => setHoverIdx(idx)}
-            onMouseLeave={() => setHoverIdx(null)}
-          >
-            <circle cx={p.x} cy={p.y} r={hoverIdx === idx ? 7 : 4.5} fill="#fff" stroke={color} strokeWidth="2.5" />
-            <text
-              x={p.x}
-              y={height - 4}
-              textAnchor="middle"
-              className="fill-slate-500 text-[11px] font-medium"
-            >
-              {p.label}
-            </text>
-          </g>
-        ))}
-
-        {hoverIdx !== null && pts[hoverIdx] && (
-          <g transform={`translate(${Math.min(width - 130, Math.max(10, pts[hoverIdx].x - 55))}, ${Math.max(4, pts[hoverIdx].y - 42)})`}>
-            <rect width="120" height="32" rx="8" fill="#0f172a" />
-            <text x="60" y="20" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="600">
               {pts[hoverIdx].label}:{' '}
               {isCurrency
                 ? formatCurrency(pts[hoverIdx].value, currency)
