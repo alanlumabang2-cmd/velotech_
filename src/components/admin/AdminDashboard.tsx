@@ -171,7 +171,7 @@ function DetailsDrawer({title,subtitle,onClose,children,footer}:{title:string;su
     </div>
   </dialog>;
 }
-function DrillTransactions({rows,title,source,fmt,product,onClose,onExport}:{rows:Row[];title:string;source:DataSource;fmt:(n:number)=>string;product:boolean;onClose:()=>void;onExport:()=>void}) {
+export function DrillTransactions({rows,title,source,fmt,product,onClose,onExport}:{rows:Row[];title:string;source:DataSource;fmt:(n:number)=>string;product:boolean;onClose:()=>void;onExport:()=>void}) {
   const [page,setPage]=useState(0);
   const size=20,currentPage=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)),start=currentPage*size;
   return <DetailsDrawer title={title} subtitle={formatNumber(rows.length)+' matching transactions · '+sourceLabel[source]+' · '+fmt(total(rows))+' completed revenue'} onClose={onClose} footer={<><button onClick={onExport} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"><Download size={14}/> Export selection</button><div className="flex items-center gap-2 text-xs text-slate-500"><button disabled={currentPage===0} className="rounded border px-2 py-1.5 disabled:opacity-40" onClick={()=>setPage(currentPage-1)}>Previous</button><span>{rows.length?start+1:0}–{Math.min(start+size,rows.length)} of {formatNumber(rows.length)}</span><button disabled={start+size>=rows.length} className="rounded border px-2 py-1.5 disabled:opacity-40" onClick={()=>setPage(currentPage+1)}>Next</button></div></>}>
