@@ -391,6 +391,22 @@ export const ReportsBIScreen: React.FC = () => {
       </div>
 
       {activeReport === 'unified-analytics' ? <AdminDashboard analyticsOnly /> : activeReport === 'historical-analytics' ? <HistoricalAnalytics /> : <>
+      {activeReport === 'weekly-sales' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <h2 className="text-base font-bold text-slate-900 mb-1">Weekly Paid Sales Report</h2>
+            <p className="text-xs text-slate-500 mb-3">
+              Paid non-cancelled orders, grouped by week
+            </p>
+            <InteractiveBarChart
+              data={weeklySeries}
+              currency={cur}
+              primaryLabel="Paid sales"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Five-year historical dataset overview */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -568,22 +584,6 @@ export const ReportsBIScreen: React.FC = () => {
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {activeReport === 'weekly-sales' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900 mb-1">Weekly Paid Sales Report</h2>
-            <p className="text-xs text-slate-500 mb-3">
-              Paid non-cancelled orders, grouped by week
-            </p>
-            <InteractiveBarChart
-              data={weeklySeries}
-              currency={cur}
-              primaryLabel="Paid sales"
-            />
           </div>
         </div>
       )}
