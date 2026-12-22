@@ -501,19 +501,19 @@ export async function updateOrderStatusRemote(
   paymentStatus: PaymentStatus
 ) {
   if (!supabase) return;
-  const txnStatus =
-    paymentStatus === 'Paid' ? 'Completed' : paymentStatus === 'Refunded' ? 'Refunded' : 'Pending';
-  // Update the order first. If the database rejects a cancelled-order reopen,
-  // do not update its transaction or report a successful fulfillment change.
-  const { error: orderError } = await supabase
+  // Read back the authoritative payment state: Supabase also enforces
+  // Delivered = Paid and completes its transaction in the same update.
+  const { data: updated, error: orderError } = await supabase
     .from('orders')
     .update({ order_status: orderStatus, payment_status: paymentStatus })
     .eq('id', orderId)
-    .select('id')
+    .select('id,payment_status')
     .single();
   if (orderError) throw new Error(orderError.message);
+  if (!updated) throw new Error('The updated order was not returned.');
+  const txnStatus = updated.payment_status === 'Paid' ? 'Completed' : updated.payment_status === 'Refunded' ? 'Refunded' : 'Pending';
   const { error: txnError } = await supabase.from('transactions')
-    .update({ status: txnStatus }).eq('order_id', orderId);
+    .update({ status: txnStatus }).eq('order_id', orderId).neq('status', txnStatus);
   if (txnError) throw new Error(txnError.message);
 }
 
