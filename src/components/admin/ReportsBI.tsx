@@ -407,83 +407,89 @@ export const ReportsBIScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Five-year historical dataset overview */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-extrabold text-slate-900">Five-Year Historical Sales Dataset</h2>
-            <p className="text-xs text-slate-500">January 2022 – December 2026 · Monthly records across all four organizations</p>
-          </div>
-          <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-[10px] font-bold">SIMULATED DEMO DATA</span>
-        </div>
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div>
-            <h3 className="text-sm font-bold text-slate-800 mb-1">Annual Revenue vs Target</h3>
-            <p className="text-xs text-slate-500 mb-3">Yearly totals for the selected organization filter</p>
-            <InteractiveBarChart data={yearlyHistoricalSeries} currency={cur} primaryLabel="Revenue" secondaryLabel="Target" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
-            <p className="text-xs text-slate-500 mb-3">Synthetic monthly historical revenue</p>
-            <InteractiveAreaChart data={monthlySeries} currency={cur} />
-          </div>
-        </div>
-        <div className="overflow-x-auto rounded-xl border border-slate-100">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
-              <tr><th className="px-3 py-2.5">Year</th><th className="px-3 py-2.5">Revenue</th><th className="px-3 py-2.5">Target</th><th className="px-3 py-2.5">Units Sold</th><th className="px-3 py-2.5">Orders</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {yearlyHistoricalSeries.map((row) => (
-                <tr key={row.label}>
-                  <td className="px-3 py-2.5 font-bold text-slate-800">{row.label}</td>
-                  <td className="px-3 py-2.5 font-semibold text-emerald-700">{formatCurrency(row.value, cur)}</td>
-                  <td className="px-3 py-2.5">{formatCurrency(row.secondaryValue ?? 0, cur)}</td>
-                  <td className="px-3 py-2.5">{formatNumber(row.units ?? 0)}</td>
-                  <td className="px-3 py-2.5">{formatNumber(row.orders ?? 0)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-[10px] text-slate-400">Historical values are generated for academic demonstration and BI testing. They are not verified VeloTech sales transactions.</p>
-      </div>
-
-      {/* Executive Sales Overview & Organization Comparison (Moved from Dashboard) */}
-      <div className="grid lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Sales Overview Trend (2022–2026)</h2>
-              <p className="text-xs text-slate-500">
-                Monthly sales trajectory {selectedOrg === 'all' ? 'across all 4 organizations' : `for ${ORG_MAP[selectedOrg].name}`}
-              </p>
+      {/* Historical overview belongs only to the dedicated historical summary tab. */}
+      {activeReport === 'five-year-history' && (
+        <>
+          {/* Five-year historical dataset overview */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">Five-Year Historical Sales Dataset</h2>
+                <p className="text-xs text-slate-500">January 2022 – December 2026 · Monthly records across all four organizations</p>
+              </div>
+              <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-[10px] font-bold">SIMULATED DEMO DATA</span>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
-              Synthetic demo
-            </span>
+            <div className="grid lg:grid-cols-2 gap-5">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800 mb-1">Annual Revenue vs Target</h3>
+                <p className="text-xs text-slate-500 mb-3">Yearly totals for the selected organization filter</p>
+                <InteractiveBarChart data={yearlyHistoricalSeries} currency={cur} primaryLabel="Revenue" secondaryLabel="Target" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
+                <p className="text-xs text-slate-500 mb-3">Synthetic monthly historical revenue</p>
+                <InteractiveAreaChart data={monthlySeries} currency={cur} />
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-100">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <tr><th className="px-3 py-2.5">Year</th><th className="px-3 py-2.5">Revenue</th><th className="px-3 py-2.5">Target</th><th className="px-3 py-2.5">Units Sold</th><th className="px-3 py-2.5">Orders</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {yearlyHistoricalSeries.map((row) => (
+                    <tr key={row.label}>
+                      <td className="px-3 py-2.5 font-bold text-slate-800">{row.label}</td>
+                      <td className="px-3 py-2.5 font-semibold text-emerald-700">{formatCurrency(row.value, cur)}</td>
+                      <td className="px-3 py-2.5">{formatCurrency(row.secondaryValue ?? 0, cur)}</td>
+                      <td className="px-3 py-2.5">{formatNumber(row.units ?? 0)}</td>
+                      <td className="px-3 py-2.5">{formatNumber(row.orders ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[10px] text-slate-400">Historical values are generated for academic demonstration and BI testing. They are not verified VeloTech sales transactions.</p>
           </div>
-          <InteractiveAreaChart data={monthlySeries} currency={cur} />
-        </div>
 
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Sales by Product Organization</h2>
-              <p className="text-xs text-slate-500">Consolidated five-year comparison</p>
+          {/* Executive Sales Overview & Organization Comparison (Moved from Dashboard) */}
+          <div className="grid lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Sales Overview Trend (2022–2026)</h2>
+                  <p className="text-xs text-slate-500">
+                    Monthly sales trajectory {selectedOrg === 'all' ? 'across all 4 organizations' : `for ${ORG_MAP[selectedOrg].name}`}
+                  </p>
+                </div>
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                  Synthetic demo
+                </span>
+              </div>
+              <InteractiveAreaChart data={monthlySeries} currency={cur} />
+            </div>
+
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Sales by Product Organization</h2>
+                  <p className="text-xs text-slate-500">Consolidated five-year comparison</p>
+                </div>
+              </div>
+              <InteractiveBarChart
+                data={orgPerformance.map((o) => ({
+                  label: o.shortName,
+                  value: o.totalRevenue,
+                  color: o.accentColor,
+                }))}
+                currency={cur}
+                primaryLabel="Org Sales"
+              />
             </div>
           </div>
-          <InteractiveBarChart
-            data={orgPerformance.map((o) => ({
-              label: o.shortName,
-              value: o.totalRevenue,
-              color: o.accentColor,
-            }))}
-            currency={cur}
-            primaryLabel="Org Sales"
-          />
-        </div>
-      </div>
+
+        </>
+      )}
 
       {/* Report Content */}
       {activeReport === 'org-performance' && (
