@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowUpRight, Download, RefreshCw, ShoppingBag, Package, Users, AlertTriangle, Receipt, TrendingUp } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState, useId } from 'react';
+import { Activity, ArrowUpRight, Download, RefreshCw, ShoppingBag, Package, Users, AlertTriangle, Receipt, TrendingUp, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId } from '../../types';
@@ -10,7 +10,7 @@ import { exportToCsv, formatCurrency, formatNumber } from '../../utils/format';
 type Line = { product: string; org: string; value: number; quantity: number };
 type DataSource = 'live' | 'mock' | 'combined';
 const sourceLabel: Record<DataSource, string> = { live: 'Live', mock: 'Mock', combined: 'Combined' };
-type Row = { source: Exclude<DataSource, 'combined'>; id: string; date: string; customer: string; customerId: string; method: string; status: string; amount: number; lines: Line[] };
+type Row = { source: Exclude<DataSource, 'combined'>; id: string; orderId?: string; date: string; customer: string; customerId: string; method: string; status: string; amount: number; lines: Line[] };
 const customerKey = (row: Row) => row.source + ':' + row.customerId;
 type Event = { id: string; title: string; message: string; date: string };
 type Product = { id: string; organization: string; stock: number; restock_level: number; status: string };
@@ -69,7 +69,7 @@ async function loadLive(): Promise<Live> {
     const lines = list.length ? list.map(i => ({ product:i.product_name, org:i.organization,
       value: subtotal ? amount * Number(i.unit_price)*Number(i.quantity)/subtotal : amount/list.length,
       quantity:Number(i.quantity) })) : [{product:t.product_summary || 'Unassigned product',org:t.organizations?.length===1?t.organizations[0]:'',value:amount,quantity:Number(t.total_quantity)}];
-    return { source:'live' as const,id:t.id,date:dateKey(t.txn_date),customer:t.customer_name,customerId:t.customer_id,method:method(t.payment_method),
+    return { source:'live' as const,id:t.id,orderId:t.order_id,date:dateKey(t.txn_date),customer:t.customer_name,customerId:t.customer_id,method:method(t.payment_method),
       status:o?.order_status==='Cancelled'?'Cancelled':o?.payment_status==='Refunded'?'Refunded':t.status,amount,lines };
   });
   const events: Event[] = notifications.map(n => ({ id:n.id,title:n.title,message:n.message,date:n.created_at }));
@@ -83,31 +83,101 @@ function Metric({ label, value, note, onClick }: { label:string; value:string; n
   const content = <><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-2 break-words text-2xl font-extrabold text-slate-900 tabular-nums">{value}</div><div className="mt-1 text-xs text-slate-500">{note}</div></>;
   return onClick ? <button type="button" onClick={onClick} className={panel+' text-left hover:border-emerald-500 focus-visible:outline-emerald-600'}>{content}</button> : <div className={panel}>{content}</div>;
 }
-function Bars({data,format,onClick,selected}:{data:Slice[];format:(n:number)=>string;onClick:(s:string)=>void;selected?:string}) {
-  const max = Math.max(1,...data.map(d=>d.value));
-  return <div className="space-y-3">{data.length===0?<p className="text-sm text-slate-500 py-10 text-center">No matching records</p>:data.map((d,i)=><button key={d.label} type="button" aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} className={'block w-full text-left rounded-lg p-1.5 focus-visible:outline-emerald-600 '+(selected===d.label?'bg-emerald-50':'hover:bg-slate-50')}><div className="flex justify-between gap-3 text-xs sm:text-sm mb-1"><span className="min-w-0 break-words font-medium text-slate-700">{d.label}</span><strong className="shrink-0 tabular-nums">{format(d.value)}</strong></div><div className="h-3 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full" style={{width:(d.value/max*100)+'%',background:colors[i%colors.length]}}/></div></button>)}</div>;
-}
-function Trend({data,format,onClick,selected}:{data:Slice[];format:(n:number)=>string;onClick:(s:string)=>void;selected?:string}) {
-  if(!data.length) return <p className="py-20 text-center text-sm text-slate-500">No matching records</p>;
-  const w = Math.max(520, data.length*14+118), h=245, left=90, right=w-15, top=20, bottom=190;
+type ChartProps = {data:Slice[];format:(n:number)=>string;onClick:(s:string)=>void;selected?:string};
+const emptyChart = <p className="py-16 text-center text-sm text-slate-500">No matching records</p>;
+function ProductBars({data,format,compact,onClick,selected}:ChartProps & {compact:(n:number)=>string}) {
+  const [hover,setHover]=useState('');
+  if(!data.length)return emptyChart;
   const max=Math.max(1,...data.map(d=>d.value));
-  const x=(i:number)=>left+(right-left)*(data.length===1?0.5:i/(data.length-1));
+  const active=data.find(d=>d.label===hover);
+  return <div>
+    <div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+format(active.value):'Select a product to see transactions'}</div>
+    <div className="space-y-1">
+      {data.map(d=><button key={d.label} type="button" title={d.label+' · '+format(d.value)} aria-label={d.label+', '+format(d.value)+', view transactions'} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} className="grid grid-cols-[minmax(96px,36%)_1fr] gap-2 items-center w-full text-left py-1 rounded-lg focus-visible:outline-2 focus-visible:outline-emerald-600 hover:bg-emerald-50/60">
+        <span className="text-xs font-medium leading-tight break-words text-slate-700 text-right">{d.label}</span>
+        <span className="relative h-5 border-l border-slate-300" style={{backgroundImage:'linear-gradient(to right,#e2e8f0 1px,transparent 1px)',backgroundSize:'25% 100%'}}><span className="block h-full rounded-r-md bg-emerald-600 hover:bg-emerald-700" style={{width:(d.value/max*100)+'%'}}/></span>
+      </button>)}
+    </div>
+    <div className="grid grid-cols-[minmax(96px,36%)_1fr] gap-2 mt-1"><div/><div className="flex justify-between gap-1 text-[10px] tabular-nums text-slate-500 border-t border-slate-200 pt-2">{[0,1,2,3,4].map(i=><span key={i}>{compact(max*i/4)}</span>)}</div></div>
+  </div>;
+}
+function Trend({data,format,exact,onClick,selected}:ChartProps & {exact:(n:number)=>string}) {
+  const [hover,setHover]=useState('');
+  if(!data.length)return emptyChart;
+  const w=Math.max(520,data.length*9+110), h=245,left=73,right=w-24,top=22,bottom=191;
+  const max=Math.max(1,...data.map(d=>d.value));
+  const step=(right-left)/Math.max(1,data.length-1);
+  const x=(i:number)=>data.length===1?(left+right)/2:left+step*i;
   const y=(n:number)=>bottom-(bottom-top)*n/max;
   const stride=Math.max(1,Math.ceil(data.length/6));
-  return <><div className="overflow-x-auto"><svg viewBox={'0 0 '+w+' '+h} style={{minWidth:w,width:'100%'}} role="group" aria-label="Monthly revenue; select a month to drill down">
-    {[0,1,2,3,4].map(i=><g key={i}><line x1={left} x2={right} y1={y(max*i/4)} y2={y(max*i/4)} stroke="#e2e8f0" strokeDasharray="3 4"/><text x={left-9} y={y(max*i/4)+4} textAnchor="end" fill="#64748b" fontSize="10">{format(max*i/4)}</text></g>)}
+  const active=data.find(d=>d.label===hover);
+  return <><div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+exact(active.value):'Select a month to see transactions'}</div><div className="overflow-x-auto"><svg viewBox={'0 0 '+w+' '+h} style={{minWidth:470,width:'100%'}} role="group" aria-label="Monthly revenue; select a month to view transactions">
+    {[0,1,2,3,4].map(i=><g key={i}><line x1={left} x2={right} y1={y(max*i/4)} y2={y(max*i/4)} stroke="#e2e8f0" strokeDasharray="3 4"/><text x={left-9} y={y(max*i/4)+4} textAnchor="end" fill="#64748b" fontSize="11">{format(max*i/4)}</text></g>)}
     <polyline points={data.map((d,i)=>x(i)+','+y(d.value)).join(' ')} fill="none" stroke="#059669" strokeWidth="2.5" strokeLinejoin="round"/>
-    {data.map((d,i)=><g key={d.label} role="button" tabIndex={0} aria-label={d.label+' '+format(d.value)} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} className="cursor-pointer"><title>{d.label}: {format(d.value)}</title><rect x={x(i)-6} y={top} width="12" height={bottom-top+10} fill="transparent"/><circle cx={x(i)} cy={y(d.value)} r={selected===d.label?6:3.5} fill={selected===d.label?'#047857':'white'} stroke="#059669" strokeWidth="2"/>{(i%stride===0||i===data.length-1)&& !(i===data.length-1 && i%stride!==0 && i%stride<stride/2) ? <text x={x(i)} y={bottom+22} textAnchor="middle" fontSize="10" fill="#64748b">{d.label}</text>:null}</g>)}
-  </svg></div><p className="text-xs text-slate-500">Select a point for the matching transactions. Scroll horizontally on small screens.</p></>;
+    {data.map((d,i)=><g key={d.label} role="button" tabIndex={0} aria-label={d.label+' '+exact(d.value)+', view transactions'} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} className="cursor-pointer"><title>{d.label}: {exact(d.value)}</title><rect x={x(i)-Math.min(18,step/2)} y={top-7} width={Math.min(36,step)} height={bottom-top+16} fill="transparent"/><circle cx={x(i)} cy={y(d.value)} r={selected===d.label||hover===d.label?5:3.2} fill={selected===d.label||hover===d.label?'#047857':'white'} stroke="#059669" strokeWidth="2"/>{(i%stride===0||i===data.length-1)&& !(i===data.length-1 && i%stride!==0 && i%stride<stride/2) ? <text x={x(i)} y={bottom+22} textAnchor="middle" fontSize="11" fill="#64748b">{d.label}</text>:null}</g>)}
+  </svg></div></>;
 }
-function Payment({ data,format,onClick,selected }: {data:Slice[];format:(n:number)=>string;onClick:(s:string)=>void;selected?:string}) {
-  const sum=data.reduce((s,d)=>s+d.value,0);let cumulative=0;
-  return <div className="grid sm:grid-cols-[145px_1fr] gap-4 items-center">
-    <svg viewBox="0 0 120 120" className="w-36 mx-auto" role="group" aria-label="Revenue by payment method">
+function VerticalBars({data,format,onClick,selected,shortDate=false}:ChartProps & {shortDate?:boolean}) {
+  const [hover,setHover]=useState('');
+  if(!data.length)return emptyChart;
+  const w=520,h=245,left=52,right=w-15,top=22,bottom=190;
+  const step=Math.max(1,Math.ceil(Math.max(0,...data.map(d=>d.value))/4));
+  const max=step*4,span=(right-left)/data.length,barWidth=Math.min(115,span*0.73);
+  const y=(n:number)=>bottom-(bottom-top)*n/max;
+  const active=data.find(d=>d.label===hover);
+  return <><div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+format(active.value):'Select a bar to see details'}</div><div className="overflow-x-auto"><svg viewBox={'0 0 '+w+' '+h} style={{minWidth:shortDate?440:390,width:'100%'}} role="group" aria-label="Interactive bar chart">
+    {[0,1,2,3,4].map(i=><g key={i}><line x1={left} x2={right} y1={y(step*i)} y2={y(step*i)} stroke="#e2e8f0" strokeDasharray="3 4"/><text x={left-8} y={y(step*i)+4} textAnchor="end" fontSize="11" fill="#64748b">{format(step*i)}</text></g>)}
+    {data.map((d,i)=>{const center=left+span*(i+0.5),chosen=selected===d.label||hover===d.label;return <g key={d.label} role="button" tabIndex={0} aria-label={d.label+' '+format(d.value)+', view details'} aria-pressed={selected===d.label} className="cursor-pointer" onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')}><title>{d.label}: {format(d.value)}</title><rect x={left+i*span+1} y={top} width={span-2} height={bottom-top} rx="4" fill={chosen?'#ecfdf5':'transparent'}/><rect x={center-barWidth/2} y={y(d.value)} width={barWidth} height={Math.max(0,bottom-y(d.value))} rx="4" fill={chosen?'#047857':shortDate?'#0f766e':'#6366f1'}/><text x={center} y={bottom+22} textAnchor="middle" fill="#64748b" fontSize="11">{shortDate?d.label.slice(5):d.label}</text></g>})}
+  </svg></div></>;
+}
+function Payment({ data,format,onClick,selected }: ChartProps) {
+  const [hover,setHover]=useState('');
+  const sum=data.reduce((s,d)=>s+d.value,0);
+  const circumference=2*Math.PI*42;
+  let cumulative=0;
+  if(!data.length)return emptyChart;
+  const active=data.find(d=>d.label===hover);
+  return <div className="space-y-3">
+    <div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+format(active.value):'Select a payment method to see transactions'}</div>
+    <svg viewBox="0 0 120 120" className="w-40 sm:w-44 mx-auto block" role="group" aria-label="Revenue by payment method">
       <circle cx="60" cy="60" r="42" fill="none" stroke="#e2e8f0" strokeWidth="23"/>
-      {data.map((d,i)=>{const length=sum?d.value/sum*264:0;const start=cumulative;cumulative+=length;return length>0?<circle key={d.label} cx="60" cy="60" r="42" fill="none" stroke={colors[i%colors.length]} strokeWidth={selected===d.label?27:23} strokeDasharray={length+' '+(264-length)} strokeDashoffset={-start} transform="rotate(-90 60 60)" role="button" tabIndex={0} aria-label={d.label+' '+format(d.value)} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} className="cursor-pointer"><title>{d.label}: {format(d.value)}</title></circle>:null;})}
-      <text x="60" y="58" textAnchor="middle" fontSize="10" fill="#64748b">Revenue</text><text x="60" y="72" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0f172a">{sum?data.length+' methods':'No sales'}</text>
-    </svg><Bars data={data} format={format} onClick={onClick} selected={selected}/></div>;
+      {data.map((d,i)=>{const length=sum?d.value/sum*circumference:0;const start=cumulative;cumulative+=length;return length>0?<circle key={d.label} cx="60" cy="60" r="42" fill="none" stroke={colors[i%colors.length]} strokeWidth={selected===d.label||hover===d.label?26:23} strokeDasharray={length+' '+Math.max(0,circumference-length)} strokeDashoffset={-start} transform="rotate(-90 60 60)" role="button" tabIndex={0} aria-label={d.label+' '+format(d.value)+', view transactions'} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} className="cursor-pointer"><title>{d.label}: {format(d.value)}</title></circle>:null;})}
+      <text x="60" y="58" textAnchor="middle" fontSize="9" fill="#64748b" pointerEvents="none">Revenue</text><text x="60" y="72" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0f172a" pointerEvents="none">{sum?data.length+' methods':'No sales'}</text>
+    </svg>
+    <div className="flex flex-wrap justify-center gap-2">{data.map((d,i)=><button key={d.label} onClick={()=>onClick(d.label)} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} aria-label={d.label+', '+format(d.value)+', view transactions'} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs hover:border-emerald-500"><span className="w-2.5 h-2.5 rounded-sm" style={{background:colors[i%colors.length]}}/>{d.label}<span className="text-slate-500">{sum?(d.value/sum*100).toFixed(1):'0'}%</span></button>)}</div>
+  </div>;
+}
+function DetailsDrawer({title,subtitle,onClose,children,footer}:{title:string;subtitle:string;onClose:()=>void;children:React.ReactNode;footer?:React.ReactNode}) {
+  const ref=useRef<HTMLDialogElement>(null);
+  const closeRef=useRef<HTMLButtonElement>(null);
+  const id=useId();
+  useEffect(()=>{
+    const dialog=ref.current;
+    const previous=document.activeElement as HTMLElement|null;
+    if(dialog&&!dialog.open){dialog.showModal();closeRef.current?.focus();}
+    return()=>{if(dialog?.open)dialog.close();previous?.focus?.({preventScroll:true});};
+  },[]);
+  return <dialog ref={ref} aria-labelledby={id} onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===e.currentTarget)onClose();}} className="p-0 bg-white text-slate-900 border-l border-slate-200 shadow-2xl backdrop:bg-slate-900/45 overflow-hidden" style={{position:'fixed',top:0,right:0,bottom:0,left:'auto',margin:0,height:'100dvh',width:'min(100vw, 730px)',maxWidth:'none',maxHeight:'none'}}>
+    <div className="h-full flex flex-col">
+      <header className="p-4 sm:p-5 flex justify-between gap-3 border-b border-slate-200 shrink-0">
+        <div className="min-w-0"><p className="text-[10px] uppercase tracking-widest font-bold text-emerald-700">Chart details</p><h2 id={id} className="mt-1 text-lg font-bold break-words">{title}</h2><p className="mt-1 text-xs text-slate-500">{subtitle}</p></div>
+        <button ref={closeRef} type="button" aria-label="Close chart details" onClick={onClose} className="shrink-0 h-9 w-9 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center"><X size={18}/></button>
+      </header>
+      <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
+      <footer className="shrink-0 border-t border-slate-200 bg-white p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">{footer}<button onClick={onClose} className="ml-auto rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Close details</button></footer>
+    </div>
+  </dialog>;
+}
+function DrillTransactions({rows,title,source,fmt,product,onClose,onExport}:{rows:Row[];title:string;source:DataSource;fmt:(n:number)=>string;product:boolean;onClose:()=>void;onExport:()=>void}) {
+  const [page,setPage]=useState(0);
+  const size=20,currentPage=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)),start=currentPage*size;
+  return <DetailsDrawer title={title} subtitle={formatNumber(rows.length)+' matching transactions · '+sourceLabel[source]+' · '+fmt(total(rows))+' completed revenue'} onClose={onClose} footer={<><button onClick={onExport} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"><Download size={14}/> Export selection</button><div className="flex items-center gap-2 text-xs text-slate-500"><button disabled={currentPage===0} className="rounded border px-2 py-1.5 disabled:opacity-40" onClick={()=>setPage(currentPage-1)}>Previous</button><span>{rows.length?start+1:0}–{Math.min(start+size,rows.length)} of {formatNumber(rows.length)}</span><button disabled={start+size>=rows.length} className="rounded border px-2 py-1.5 disabled:opacity-40" onClick={()=>setPage(currentPage+1)}>Next</button></div></>}>
+    {product&&<p className="px-4 py-3 text-xs text-slate-500 bg-slate-50">Amount reflects the selected product's share of the transaction.</p>}
+    <div className="overflow-x-auto"><table className="w-full text-left text-xs">
+      <thead className="bg-slate-50 text-[10px] text-slate-500 uppercase border-b border-slate-200"><tr>{['Source','Transaction / order','Date','Customer','Amount','Status'].map(h=><th key={h} className="px-3 py-3 whitespace-nowrap">{h}</th>)}</tr></thead>
+      <tbody className="divide-y divide-slate-100">{rows.slice(start,start+size).map(r=><tr key={r.source+':'+r.id} className="hover:bg-slate-50"><td className="px-3 py-3"><span className={'rounded-md px-2 py-1 font-semibold '+(r.source==='live'?'bg-emerald-50 text-emerald-700':'bg-amber-50 text-amber-800')}>{sourceLabel[r.source]}</span></td><td className="px-3 py-3 font-mono text-[10px] break-all min-w-[105px]">{r.id}{r.orderId&&<div className="mt-1 text-slate-500">{r.orderId}</div>}</td><td className="px-3 py-3 whitespace-nowrap text-slate-600">{r.date}</td><td className="px-3 py-3 min-w-[85px] font-medium">{r.customer}</td><td className="px-3 py-3 font-bold whitespace-nowrap">{fmt(r.amount)}</td><td className="px-3 py-3"><Status value={r.status}/></td></tr>)}</tbody>
+    </table></div>{!rows.length&&<p className="p-10 text-center text-sm text-slate-500">No transactions match this selection.</p>}
+  </DetailsDrawer>;
 }
 export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analyticsOnly = false }) => {
   const { selectedOrg,setSelectedOrg,adminSettings,setScreen }=useStore();
@@ -126,7 +196,6 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const [drill,setDrill]=useState<Drill|null>(null);
   const [page,setPage]=useState(0);
   const [activityDay,setActivityDay]=useState('');
-  const tableRef=useRef<HTMLDivElement>(null);
   const fmt=(n:number)=>formatCurrency(n,adminSettings.currency);
   const compact=(n:number)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:adminSettings.currency,notation:'compact',maximumFractionDigits:1}).format(adminSettings.currency==='USD'?n/56:n);
   useEffect(()=>{let active=true;setLoading(true);setError('');setDemoError('');
@@ -162,10 +231,13 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const statuses=['Completed','Pending','Cancelled','Refunded'].map(label=>({label,value:filtered.filter(r=>r.status===label).length}));
   const top=group(completed,customerKey,r=>r.amount).sort((a,b)=>b.value-a.value).slice(0,8);
   const drilled=filtered.filter(r=>!drill|| (drill.type==='month'?r.date.startsWith(drill.value):drill.type==='product'?r.lines.some(l=>l.product===drill.value):drill.type==='method'?r.method===drill.value:drill.type==='customer'?customerKey(r)===drill.value:r.status===drill.value)).map(r=>{if(drill?.type!=='product')return r;const lines=r.lines.filter(l=>l.product===drill.value);return {...r,lines,amount:lines.reduce((sum,l)=>sum+l.value,0)};});
-  const choose=(type:Drill['type'],value:string)=>{setDrill({type,value});setPage(0);tableRef.current?.scrollIntoView({behavior:'smooth',block:'start'});};
-  const clear=()=>{setDrill(null);setPage(0);};
-  useEffect(()=>{setPage(0);setDrill(null);},[from,to,selectedOrg,product,status,payment]);
-  const exportRows=()=>exportToCsv('velotech-'+source+'-transactions.csv',['Source','Transaction ID','Date','Customer','Products','Payment method','Status','Amount (PHP)'],drilled.map(r=>[r.source==='live'?'Live':'Mock (synthetic demo)',safe(r.id),r.date,safe(r.customer),safe(r.lines.map(l=>l.product).join('; ')),safe(r.method),r.status,Number(r.amount.toFixed(2))]));
+  const choose=(type:Drill['type'],value:string)=>{setActivityDay('');setDrill({type,value});};
+  const clear=()=>{setDrill(null);setActivityDay('');};
+  useEffect(()=>{setPage(0);setDrill(null);setActivityDay('');},[source,from,to,selectedOrg,product,status,payment]);
+  const exportSelection=(rows:Row[],name:string)=>exportToCsv(name,['Source','Transaction ID','Order ID','Date','Customer','Products','Payment method','Status','Amount (PHP)'],rows.map(r=>[r.source==='live'?'Live':'Mock (synthetic demo)',safe(r.id),safe(r.orderId??''),r.date,safe(r.customer),safe(r.lines.map(l=>l.product).join('; ')),safe(r.method),r.status,Number(r.amount.toFixed(2))]));
+  const exportRows=()=>exportSelection(filtered,'velotech-'+source+'-transactions.csv');
+  const drillTitle=drill?({month:'Month',product:'Product',method:'Payment method',status:'Status',customer:'Customer'}[drill.type]+' · '+(drill.type==='customer'?(filtered.find(r=>customerKey(r)===drill.value)?.customer??drill.value):drill.value)):'';
+  const exportDrill=()=>exportSelection(drilled,'velotech-'+source+'-chart-'+(drill?.type??'selection')+'.csv');
   const liveProducts=live.products.filter(p=>selectedOrg==='all'||p.organization===selectedOrg);
   const liveRows=live.rows.filter(r=>selectedOrg==='all'||r.lines.some(l=>l.org===selectedOrg)).map(r=>selectedOrg==='all'?r:{...r,amount:r.lines.filter(l=>l.org===selectedOrg).reduce((s,l)=>s+l.value,0)});
   const liveCompleted=liveRows.filter(r=>r.status==='Completed');
@@ -175,7 +247,9 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const dayList=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d.toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});});
   const activity=dayList.map(label=>({label,value:events.filter(e=>eventDate(e.date)===label).length}));
   const recent=[...liveRows].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,5);
-  const currentRows=drilled.slice(page*12,(page+1)*12);
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/12)-1));
+  const currentRows=filtered.slice(currentPage*12,(currentPage+1)*12);
+  const activityDetails=events.filter(e=>eventDate(e.date)===activityDay);
   return <div className="space-y-6 pb-8">
     {!analyticsOnly && <header className="flex flex-wrap justify-between gap-3 items-center"><div><p className="text-xs uppercase tracking-widest font-bold text-emerald-700">VeloTech analytics</p><h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard</h1><p className="text-sm text-slate-500 mt-1">Sales, transactions and operational performance</p></div><button onClick={()=>setScreen('admin-reports')} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white flex gap-2 items-center"><TrendingUp size={16}/> BI Reports <ArrowUpRight size={14}/></button></header>}
     <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-5">
@@ -197,16 +271,16 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
         <Metric label="Average transaction value" value={fmt(avg)} note="Completed transactions only"/>
       </div>
       <div className="grid xl:grid-cols-2 gap-4">
-        <article className={panel}><h3 className="font-bold mb-4">Monthly Revenue Trend</h3><Trend data={monthly} format={compact} onClick={v=>choose('month',v)} selected={drill?.type==='month'?drill.value:undefined}/></article>
-        <article className={panel}><h3 className="font-bold mb-4">Revenue by Product · Top 8</h3><Bars data={productRevenue} format={fmt} onClick={v=>choose('product',v)} selected={drill?.type==='product'?drill.value:undefined}/></article>
+        <article className={panel}><h3 className="font-bold mb-4">Monthly Revenue Trend</h3><Trend data={monthly} format={compact} exact={fmt} onClick={v=>choose('month',v)} selected={drill?.type==='month'?drill.value:undefined}/></article>
+        <article className={panel}><h3 className="font-bold mb-4">Revenue by Product · Top 8</h3><ProductBars data={productRevenue} format={fmt} compact={compact} onClick={v=>choose('product',v)} selected={drill?.type==='product'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Revenue by Payment Method</h3><Payment data={payments} format={fmt} onClick={v=>choose('method',v)} selected={drill?.type==='method'?drill.value:undefined}/></article>
-        <article className={panel}><h3 className="font-bold mb-4">Transactions by Status</h3><Bars data={statuses} format={formatNumber} onClick={v=>choose('status',v)} selected={drill?.type==='status'?drill.value:undefined}/></article>
+        <article className={panel}><h3 className="font-bold mb-4">Transactions by Status</h3><VerticalBars data={statuses} format={formatNumber} onClick={v=>choose('status',v)} selected={drill?.type==='status'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Top Customers by Revenue</h3><div className="divide-y divide-slate-100">{top.length?top.map(t=><button className="flex w-full items-center justify-between gap-3 py-3 text-left text-sm hover:text-emerald-700" key={t.label} onClick={()=>choose('customer',t.label)}><span>{completed.find(r=>customerKey(r)===t.label)?.customer}<span className="block text-xs text-slate-500">{completed.filter(r=>customerKey(r)===t.label).length} completed</span></span><strong>{fmt(t.value)}</strong></button>):<p className="text-sm text-slate-500">No completed transactions.</p>}</div></article>
       </div>
-      <div ref={tableRef} className={panel+' scroll-mt-4'}>
-        <div className="flex flex-wrap justify-between gap-2 mb-3"><div><h3 className="font-bold">Transaction Drill-down</h3><p className="text-xs text-slate-500">{drill?'Filtered by '+drill.type+': '+(drill.type==='customer'?(filtered.find(r=>customerKey(r)===drill.value)?.customer??drill.value):drill.value):'Latest matching transactions'} · {formatNumber(drilled.length)} rows · {fmt(total(drilled))} completed revenue</p></div>{drill&&<button onClick={clear} className="text-sm font-semibold text-emerald-700">Clear selection</button>}</div>
+      <div className={panel}>
+        <div className="mb-3"><h3 className="font-bold">Transaction Preview</h3><p className="text-xs text-slate-500">Latest matching transactions · {formatNumber(filtered.length)} rows · {fmt(total(filtered))} completed revenue</p></div>
         <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Source','Transaction ID','Date','Customer','Products','Payment','Amount','Status'].map(h=><th key={h} className="px-3 py-2 whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{currentRows.map(r=><tr key={r.source+':'+r.id}><td className="px-3 py-3 text-xs font-bold"><span className={'inline-flex rounded px-2 py-1 '+(r.source==='live'?'bg-emerald-50 text-emerald-700':'bg-amber-50 text-amber-800')}>{sourceLabel[r.source]}</span></td><td className="px-3 py-3 text-xs font-mono">{r.id}</td><td className="px-3 py-3 whitespace-nowrap">{r.date}</td><td className="px-3 py-3">{r.customer}</td><td className="px-3 py-3 min-w-36">{r.lines.map(l=>l.product).join(', ')}</td><td className="px-3 py-3">{r.method}</td><td className="px-3 py-3 whitespace-nowrap font-semibold">{fmt(r.amount)}</td><td className="px-3 py-3"><Status value={r.status}/></td></tr>)}</tbody></table>{!currentRows.length&&<p className="py-8 text-center text-sm text-slate-500">{loading?'Loading…':'No matching transactions.'}</p>}</div>
-        <div className="flex items-center justify-between gap-2 mt-3 text-xs text-slate-500"><span>{drilled.length?1+page*12:0}–{Math.min(drilled.length,(page+1)*12)} of {drilled.length}</span><div className="flex gap-2"><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={(page+1)*12>=drilled.length} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
+        <div className="flex items-center justify-between gap-2 mt-3 text-xs text-slate-500"><span>{filtered.length?1+currentPage*12:0}–{Math.min(filtered.length,(currentPage+1)*12)} of {formatNumber(filtered.length)}</span><div className="flex gap-2"><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous</button><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={(currentPage+1)*12>=filtered.length} onClick={()=>setPage(currentPage+1)}>Next</button></div></div>
       </div>
     </section>
     {!analyticsOnly && <section className="space-y-4"><div><h2 className="text-lg font-bold text-slate-900">Live Store Snapshot</h2><p className="text-xs text-slate-500">Operational records only · independent of historical filters</p></div>
@@ -214,9 +288,14 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
        {([{label:'Products',value:formatNumber(liveProducts.length),note:'Catalog SKUs',icon:Package,screen:'admin-products'},{label:'Customers',value:formatNumber(selectedOrg==='all'?live.customers.length:new Set([...liveRows.map(r=>r.customerId),...live.customers.filter(c=>c.favorite_organization===selectedOrg).map(c=>c.id)]).size),note:'Customer accounts',icon:Users,screen:'admin-customers'},{label:'Transactions',value:formatNumber(liveRows.length),note:'All operational statuses',icon:Receipt,screen:'admin-transactions'},{label:'Total sales',value:fmt(liveSales),note:'Completed transactions',icon:ShoppingBag,screen:'admin-transactions'},{label:'Inventory units',value:formatNumber(liveProducts.reduce((s,p)=>s+Number(p.stock),0)),note:'Available stock',icon:Package,screen:'admin-inventory'},{label:'Low stock',value:formatNumber(low),note:'Active SKUs needing reorder',icon:AlertTriangle,screen:'admin-inventory'},{label:'Average transaction',value:fmt(liveCompleted.length?liveSales/liveCompleted.length:0),note:'Completed transactions',icon:TrendingUp,screen:'admin-transactions'}] as const).map(k=><button key={k.label} onClick={()=>setScreen(k.screen)} className={panel+' text-left hover:border-emerald-500'}><k.icon size={20} className="text-emerald-700 mb-2"/><p className="text-xs uppercase font-semibold text-slate-500">{k.label}</p><p className="text-xl font-extrabold tabular-nums break-words">{k.value}</p><p className="text-xs text-slate-500">{k.note}</p></button>)}
       </div>
-      <article className={panel}><h3 className="font-bold flex items-center gap-2 mb-1"><Activity size={18} className="text-emerald-600"/> System Activity</h3><p className="text-xs text-slate-500 mb-3">Recorded admin notifications · last 7 days · all organizations</p><Bars data={activity} format={formatNumber} onClick={v=>setActivityDay(v===activityDay?'':v)} selected={activityDay}/></article>
+      <article className={panel}><h3 className="font-bold flex items-center gap-2 mb-1"><Activity size={18} className="text-emerald-600"/> System Activity</h3><p className="text-xs text-slate-500 mb-3">Recorded admin notifications · last 7 days · all organizations</p><VerticalBars data={activity} format={formatNumber} shortDate onClick={v=>{setDrill(null);setActivityDay(v);}} selected={activityDay}/></article>
       <article className={panel}><div className="flex justify-between mb-3"><h3 className="font-bold">Recent Live Transactions</h3><button onClick={()=>setScreen('admin-transactions')} className="text-sm font-semibold text-emerald-700">View all</button></div><div className="divide-y divide-slate-100">{recent.length?recent.map(r=><div key={r.id} className="flex justify-between gap-3 items-center py-3"><div><strong className="text-sm">{r.customer}</strong><p className="text-xs text-slate-500">{r.date} · {r.lines.map(l=>l.product).join(', ')}</p></div><div className="text-right shrink-0"><p className="font-bold text-sm">{fmt(r.amount)}</p><Status value={r.status}/></div></div>):<p className="text-sm text-slate-500">No live transactions.</p>}</div></article>
       <article className={panel}><div className="flex justify-between"><h3 className="font-bold">Recent Activity Log</h3>{activityDay&&<button className="text-xs text-emerald-700" onClick={()=>setActivityDay('')}>Clear {activityDay}</button>}</div><p className="text-xs text-slate-500 mb-3">Latest recorded admin notifications; not a complete inventory audit trail.</p><div className="divide-y divide-slate-100">{events.filter(e=>!activityDay||eventDate(e.date)===activityDay).slice(0,12).map(e=><div className="py-3 flex gap-3" key={e.id}><Activity size={16} className="mt-1 shrink-0 text-emerald-600"/><div><p className="text-sm font-semibold">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-400">{stamp(e.date)}</p></div></div>)}{!events.some(e=>!activityDay||eventDate(e.date)===activityDay)&&<p className="text-sm text-slate-500 py-3">No recorded activity for this selection.</p>}</div></article>
     </section>}
+    {drill&&<DrillTransactions key={drill.type+':'+drill.value} rows={drilled} title={drillTitle} source={source} fmt={fmt} product={drill.type==='product'} onClose={clear} onExport={exportDrill}/>}
+    {activityDay&&!drill&&<DetailsDrawer title={'System activity · '+activityDay} subtitle={formatNumber(activityDetails.length)+' recorded notifications · Live'} onClose={clear}>
+      <div className="divide-y divide-slate-100 px-4">{activityDetails.map(e=><div key={e.id} className="flex gap-3 py-4"><Activity size={18} className="mt-0.5 text-emerald-700 shrink-0"/><div><p className="font-semibold text-sm">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-500 mt-1">{stamp(e.date)}</p></div></div>)}</div>
+      {!activityDetails.length&&<p className="p-10 text-center text-sm text-slate-500">No recorded notifications on this date.</p>}
+    </DetailsDrawer>}
   </div>;
 };
