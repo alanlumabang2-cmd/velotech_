@@ -33,7 +33,8 @@ const group = (rows: Row[], key: (r: Row) => string, value: (r: Row) => number):
 };
 const safe = (s: string) => /^[\s]*[=+\-@\t\r]/.test(s) ? "'" + s : s;
 const dateKey = (s: string) => s.slice(0,10);
-const eventDate = (s: string) => new Date(s).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});
+// Manila is UTC+8 year-round; calculate day boundaries without the browser's local time zone.
+const manilaToday = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0,10);
 async function readAll<T>(table: string, columns: string, key = 'id'): Promise<T[]> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const result: T[] = [];
@@ -196,6 +197,7 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const [drill,setDrill]=useState<Drill|null>(null);
   const [page,setPage]=useState(0);
   const [activityDay,setActivityDay]=useState('');
+  const [activitySource,setActivitySource]=useState<DataSource>('mock');
   const fmt=(n:number)=>formatCurrency(n,adminSettings.currency);
   const compact=(n:number)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:adminSettings.currency,notation:'compact',maximumFractionDigits:1}).format(adminSettings.currency==='USD'?n/56:n);
   useEffect(()=>{let active=true;setLoading(true);setError('');setDemoError('');
@@ -244,12 +246,17 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const liveSales=total(liveRows);
   const low=liveProducts.filter(p=>p.status==='Active'&&Number(p.stock)<=Number(p.restock_level)).length;
   const events=[...live.events].sort((a,b)=>b.date.localeCompare(a.date));
-  const dayList=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d.toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});});
-  const activity=dayList.map(label=>({label,value:events.filter(e=>eventDate(e.date)===label).length}));
+  const today=manilaToday();
+  const dayList=Array.from({length:7},(_,i)=>new Date(Date.parse(today+'T00:00:00Z')-(6-i)*86400000).toISOString().slice(0,10));
+  const activityError=activitySource==='live'?error:activitySource==='mock'?demoError:[error?'Live: '+error:'',demoError?'Mock: '+demoError:''].filter(Boolean).join(' · ');
+  const activityRows=(activitySource==='live'?live.rows:activitySource==='mock'?demo:[...live.rows,...demo])
+    .filter(r=>r.date>=dayList[0]&&r.date<=today)
+    .sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+  const activity=dayList.map(label=>({label,value:activityRows.filter(r=>r.date===label).length}));
   const recent=[...liveRows].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,5);
   const currentPage=Math.min(page,Math.max(0,Math.ceil(filtered.length/12)-1));
   const currentRows=filtered.slice(currentPage*12,(currentPage+1)*12);
-  const activityDetails=events.filter(e=>eventDate(e.date)===activityDay);
+  const activityDetails=activityRows.filter(r=>r.date===activityDay);
   return <div className="space-y-6 pb-8">
     {!analyticsOnly && <header className="flex flex-wrap justify-between gap-3 items-center"><div><p className="text-xs uppercase tracking-widest font-bold text-emerald-700">VeloTech analytics</p><h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard</h1><p className="text-sm text-slate-500 mt-1">Sales, transactions and operational performance</p></div><button onClick={()=>setScreen('admin-reports')} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white flex gap-2 items-center"><TrendingUp size={16}/> BI Reports <ArrowUpRight size={14}/></button></header>}
     <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-5">
@@ -288,14 +295,20 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
        {([{label:'Products',value:formatNumber(liveProducts.length),note:'Catalog SKUs',icon:Package,screen:'admin-products'},{label:'Customers',value:formatNumber(selectedOrg==='all'?live.customers.length:new Set([...liveRows.map(r=>r.customerId),...live.customers.filter(c=>c.favorite_organization===selectedOrg).map(c=>c.id)]).size),note:'Customer accounts',icon:Users,screen:'admin-customers'},{label:'Transactions',value:formatNumber(liveRows.length),note:'All operational statuses',icon:Receipt,screen:'admin-transactions'},{label:'Total sales',value:fmt(liveSales),note:'Completed transactions',icon:ShoppingBag,screen:'admin-transactions'},{label:'Inventory units',value:formatNumber(liveProducts.reduce((s,p)=>s+Number(p.stock),0)),note:'Available stock',icon:Package,screen:'admin-inventory'},{label:'Low stock',value:formatNumber(low),note:'Active SKUs needing reorder',icon:AlertTriangle,screen:'admin-inventory'},{label:'Average transaction',value:fmt(liveCompleted.length?liveSales/liveCompleted.length:0),note:'Completed transactions',icon:TrendingUp,screen:'admin-transactions'}] as const).map(k=><button key={k.label} onClick={()=>setScreen(k.screen)} className={panel+' text-left hover:border-emerald-500'}><k.icon size={20} className="text-emerald-700 mb-2"/><p className="text-xs uppercase font-semibold text-slate-500">{k.label}</p><p className="text-xl font-extrabold tabular-nums break-words">{k.value}</p><p className="text-xs text-slate-500">{k.note}</p></button>)}
       </div>
-      <article className={panel}><h3 className="font-bold flex items-center gap-2 mb-1"><Activity size={18} className="text-emerald-600"/> System Activity</h3><p className="text-xs text-slate-500 mb-3">Recorded admin notifications · last 7 days · all organizations</p><VerticalBars data={activity} format={formatNumber} shortDate onClick={v=>{setDrill(null);setActivityDay(v);}} selected={activityDay}/></article>
+    </section>}
+    {!analyticsOnly && <article className={panel}>
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+        <div><h3 className="font-bold flex items-center gap-2 mb-1"><Activity size={18} className="text-emerald-600"/> System Activity — Last 7 Days</h3><p className="text-xs text-slate-500">Daily transaction count · {dayList[0]} to {today} · all organizations</p></div>
+        <label className="text-xs font-semibold text-slate-600">Activity data source<select className={field} value={activitySource} onChange={e=>{setActivitySource(e.target.value as DataSource);setActivityDay('');}}><option value="live">Live</option><option value="mock">Mock (demo)</option><option value="combined">Combined</option></select></label>
+      </div>
+      <p className={'mb-3 text-xs font-medium '+(activitySource==='live'?'text-slate-600':'text-amber-800')}>{activitySource==='live'?'Real transactions only.':activitySource==='mock'?'Synthetic demo transactions only — not real orders.':'Live and synthetic demo transactions — not operational sales totals.'}</p>
+      {loading?<p className="py-12 text-center text-sm text-slate-500">Loading transactions…</p>:activityError?<p role="alert" className="py-8 text-center text-sm text-rose-700">{activityError}</p>:<><p className="mb-1 text-sm font-semibold text-slate-700">{formatNumber(activityRows.length)} transactions {activitySource==='combined'?'('+formatNumber(activityRows.filter(r=>r.source==='live').length)+' live + '+formatNumber(activityRows.filter(r=>r.source==='mock').length)+' mock)':''}</p><VerticalBars data={activity} format={formatNumber} shortDate onClick={v=>{setDrill(null);setActivityDay(v);}} selected={activityDay}/>{!activityRows.length&&<p className="text-sm text-slate-500 text-center">No transactions recorded in the last seven days for this source.</p>}</>}
+    </article>}
+    {!analyticsOnly && <section className="space-y-4">
       <article className={panel}><div className="flex justify-between mb-3"><h3 className="font-bold">Recent Live Transactions</h3><button onClick={()=>setScreen('admin-transactions')} className="text-sm font-semibold text-emerald-700">View all</button></div><div className="divide-y divide-slate-100">{recent.length?recent.map(r=><div key={r.id} className="flex justify-between gap-3 items-center py-3"><div><strong className="text-sm">{r.customer}</strong><p className="text-xs text-slate-500">{r.date} · {r.lines.map(l=>l.product).join(', ')}</p></div><div className="text-right shrink-0"><p className="font-bold text-sm">{fmt(r.amount)}</p><Status value={r.status}/></div></div>):<p className="text-sm text-slate-500">No live transactions.</p>}</div></article>
-      <article className={panel}><div className="flex justify-between"><h3 className="font-bold">Recent Activity Log</h3>{activityDay&&<button className="text-xs text-emerald-700" onClick={()=>setActivityDay('')}>Clear {activityDay}</button>}</div><p className="text-xs text-slate-500 mb-3">Latest recorded admin notifications; not a complete inventory audit trail.</p><div className="divide-y divide-slate-100">{events.filter(e=>!activityDay||eventDate(e.date)===activityDay).slice(0,12).map(e=><div className="py-3 flex gap-3" key={e.id}><Activity size={16} className="mt-1 shrink-0 text-emerald-600"/><div><p className="text-sm font-semibold">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-400">{stamp(e.date)}</p></div></div>)}{!events.some(e=>!activityDay||eventDate(e.date)===activityDay)&&<p className="text-sm text-slate-500 py-3">No recorded activity for this selection.</p>}</div></article>
+      <article className={panel}><div className="flex justify-between"><h3 className="font-bold">Recent Activity Log</h3></div><p className="text-xs text-slate-500 mb-3">Latest recorded admin notifications; not a complete inventory audit trail.</p><div className="divide-y divide-slate-100">{events.slice(0,12).map(e=><div className="py-3 flex gap-3" key={e.id}><Activity size={16} className="mt-1 shrink-0 text-emerald-600"/><div><p className="text-sm font-semibold">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-400">{stamp(e.date)}</p></div></div>)}{!events.length&&<p className="text-sm text-slate-500 py-3">No recorded activity.</p>}</div></article>
     </section>}
     {drill&&<DrillTransactions key={drill.type+':'+drill.value} rows={drilled} title={drillTitle} source={source} fmt={fmt} product={drill.type==='product'} onClose={clear} onExport={exportDrill}/>}
-    {activityDay&&!drill&&<DetailsDrawer title={'System activity · '+activityDay} subtitle={formatNumber(activityDetails.length)+' recorded notifications · Live'} onClose={clear}>
-      <div className="divide-y divide-slate-100 px-4">{activityDetails.map(e=><div key={e.id} className="flex gap-3 py-4"><Activity size={18} className="mt-0.5 text-emerald-700 shrink-0"/><div><p className="font-semibold text-sm">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-500 mt-1">{stamp(e.date)}</p></div></div>)}</div>
-      {!activityDetails.length&&<p className="p-10 text-center text-sm text-slate-500">No recorded notifications on this date.</p>}
-    </DetailsDrawer>}
+    {activityDay&&!drill&&<DrillTransactions key={'activity:'+activitySource+':'+activityDay} rows={activityDetails} title={'Daily transactions · '+activityDay} source={activitySource} fmt={fmt} product={false} onClose={clear} onExport={()=>exportSelection(activityDetails,'velotech-'+activitySource+'-transactions-'+activityDay+'.csv')}/>}
   </div>;
 };
