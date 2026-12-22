@@ -207,6 +207,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const initial = useMemo(() => loadInitialState(), []);
 
   const [products, setProducts] = useState<Product[]>(initial.products);
+  const productsRef=useRef(products);
+  useEffect(()=>{productsRef.current=products;},[products]);
   const [suppliers, setSuppliers] = useState<Supplier[]>(initial.suppliers);
   const [customers, setCustomers] = useState<Customer[]>(initial.customers);
   const [orders, setOrders] = useState<Order[]>(initial.orders);
@@ -307,15 +309,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated || role !== 'admin' || !isSupabaseConfigured) return;
+    const client=supabase;
+    if (!isAuthenticated || role !== 'admin' || !isSupabaseConfigured || !client) return;
+    let active=true;
+    let refreshing=false;
+    // Read live stock along with the notification feed, so customer purchases
+    // and cancellations update the admin's variant alerts without a page reload.
+    const refreshStock=async()=>{
+      const snapshot=new Map(productsRef.current.map(p=>[p.id,p]));
+      const levels=new Map<string,{stock:number;variantStock:Record<string,number>;restockLevel:number;soldQuantity:number;status:Product['status']}>();
+      for(let offset=0;;offset+=500){
+        const {data,error}=await client.from('products')
+          .select('id,stock,variant_stock,restock_level,sold_quantity,status').order('id').range(offset,offset+499);
+        if(error)throw error;
+        const page=data??[];
+        page.forEach(row=>levels.set(row.id,{stock:Number(row.stock),variantStock:(row.variant_stock??{}) as Record<string,number>,restockLevel:Number(row.restock_level??5),soldQuantity:Number(row.sold_quantity??0),status:row.status==='Inactive'?'Inactive':'Active'}));
+        if(page.length<500)break;
+      }
+      if(active)setProducts(prev=>prev.map(p=>{const next=levels.get(p.id);return next&&snapshot.get(p.id)===p?{...p,...next}:p;}));
+    };
     const refreshNotifications = () => {
-      void fetchAdminNotificationsRemote()
-        .then(setAdminNotifications)
-        .catch((error) => console.warn('Admin notification refresh failed:', error));
+      if(refreshing)return;
+      refreshing=true;
+      void Promise.allSettled([
+        fetchAdminNotificationsRemote().then(rows=>{if(active)setAdminNotifications(rows);}),
+        refreshStock(),
+      ]).then(results=>results.forEach(result=>{if(result.status==='rejected')console.warn('Admin stock/notification refresh failed:',result.reason);}))
+        .finally(()=>{refreshing=false;});
     };
     refreshNotifications();
     const intervalId = window.setInterval(refreshNotifications, 15000);
-    return () => window.clearInterval(intervalId);
+    return () => {active=false;window.clearInterval(intervalId);};
   }, [isAuthenticated, role]);
 
   const setScreen = (nextScreen: ScreenId) => {
