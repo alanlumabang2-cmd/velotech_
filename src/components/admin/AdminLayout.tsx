@@ -20,6 +20,7 @@ import { useStore } from '../../context/StoreContext';
 import { ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId, ScreenId } from '../../types';
 import { BrandLogo } from '../BrandLogo';
+import { getLowStockVariants } from '../../utils/stockAlerts';
 
 const NAV_ITEMS: { id: ScreenId; label: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'admin-dashboard', label: 'Management Dashboard', icon: LayoutDashboard },
@@ -51,15 +52,16 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notifOpen, setNotifOpen] = useState(false);
 
   const lowStockItems = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          p.status === 'Active' &&
-          p.stock <= p.restockLevel &&
-          (selectedOrg === 'all' || p.organization === selectedOrg)
-      ),
-    [products, selectedOrg]
+    () => products.filter(p=>p.status==='Active')
+      .map(p=>({...p,lowVariants:getLowStockVariants(p),totalLow:p.stock<=p.restockLevel}))
+      .filter(p=>p.totalLow||p.lowVariants.length>0)
+      .sort((a,b)=>Number(b.lowVariants.some(v=>v.quantity===0)||b.stock===0)-Number(a.lowVariants.some(v=>v.quantity===0)||a.stock===0)||a.name.localeCompare(b.name)),
+    [products]
   );
+  const lowVariantCount=lowStockItems.reduce((sum,p)=>sum+p.lowVariants.length,0);
+  const unreadCount=adminNotifications.filter(n=>!n.isRead).length;
+  const alertCount=unreadCount+(adminSettings.lowStockNotifications?lowStockItems.length:0);
+  const inventoryAlertCount=lowStockItems.filter(p=>selectedOrg==='all'||p.organization===selectedOrg).length;
 
   const handleNav = (id: ScreenId) => {
     if (id === 'admin-products') setEditingProductId(null);
@@ -105,9 +107,9 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
-                {item.id === 'admin-inventory' && lowStockItems.length > 0 && (
+                {item.id === 'admin-inventory' && inventoryAlertCount > 0 && (
                   <span className="ml-auto bg-amber-400 text-slate-950 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                    {lowStockItems.length}
+                    {inventoryAlertCount}
                   </span>
                 )}
               </button>
@@ -223,23 +225,23 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                   title="Notifications"
                 >
                   <Bell className="w-4 h-4" />
-                  {(lowStockItems.length + adminNotifications.filter((n) => !n.isRead).length) > 0 && (
-                    <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
-                      {lowStockItems.length + adminNotifications.filter((n) => !n.isRead).length}
+                  {alertCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" aria-label={alertCount+' alerts'}>
+                      {alertCount>99?'99+':alertCount}
                     </span>
                   )}
                 </button>
                 {notifOpen && (
                   <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 z-40 space-y-2">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                      <span className="text-xs font-bold text-slate-900">Admin Notifications ({adminNotifications.filter((n) => !n.isRead).length} unread)</span>
+                      <span className="text-xs font-bold text-slate-900">Admin Notifications ({unreadCount} unread)</span>
                       <button
                         onClick={() => { setNotifOpen(false); setScreen('admin-inventory'); }}
                         className="text-[11px] font-semibold text-emerald-600 hover:underline cursor-pointer"
                       >Inventory</button>
                     </div>
                     {adminNotifications.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-2">No customer notifications yet.</p>
+                      <p className="text-xs text-slate-500 py-2">No recorded notifications yet.</p>
                     ) : (
                       <div className="max-h-52 overflow-y-auto divide-y divide-slate-100">
                         {adminNotifications.map((notification) => (
@@ -248,7 +250,8 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                             onClick={() => {
                               markAdminNotificationRead(notification.id);
                               setNotifOpen(false);
-                              setScreen('admin-transactions');
+                              if(notification.type==='variant_low_stock'){setSelectedOrg('all');setScreen('admin-inventory');}
+                              else setScreen('admin-transactions');
                             }}
                             className={`w-full text-left py-2 px-1 text-xs hover:bg-slate-50 ${notification.isRead ? 'opacity-60' : 'bg-emerald-50/50'}`}
                           >
@@ -260,22 +263,23 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                       </div>
                     )}
                     <div className="border-t border-slate-100 pt-2">
-                      <div className="text-[11px] font-bold text-slate-700 mb-1">Low-Stock Alerts ({lowStockItems.length})</div>
-                      {lowStockItems.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-1">All stock levels are healthy.</p>
-                      ) : (
-                        <div className="max-h-36 overflow-y-auto divide-y divide-slate-100">
-                          {lowStockItems.map((item) => (
-                            <div key={item.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                              <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 truncate">{item.name}</div>
-                                <div className="text-[11px] text-slate-500">{item.sku}</div>
+                      <div className="text-[11px] font-bold text-slate-700 mb-1">Low-Stock Alerts · all organizations</div>
+                      {!adminSettings.lowStockNotifications?<p className="text-xs text-slate-500 py-1">Low-stock notifications are disabled in Settings.</p>:lowStockItems.length===0?(
+                        <p className="text-xs text-slate-500 py-1">All active stock levels are healthy.</p>
+                      ):<>
+                        <p className="text-xs text-slate-500 mb-1">{lowStockItems.length} products · {lowVariantCount} low or out-of-stock size/color variants</p>
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                          {lowStockItems.map(item=>(
+                            <button key={item.id} type="button" onClick={()=>{setSelectedOrg(item.organization);setNotifOpen(false);setScreen('admin-inventory');}} className="w-full text-left py-2 text-xs hover:bg-slate-50 rounded">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0"><div className="font-semibold text-slate-900 break-words">{item.name}</div><div className="text-[11px] text-slate-500">{item.sku} · threshold {item.restockLevel} per variant</div></div>
+                                {item.totalLow&&<span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold shrink-0">{item.stock} total left</span>}
                               </div>
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold shrink-0">{item.stock} left</span>
-                            </div>
+                              {item.lowVariants.length>0&&<div className="mt-1.5 space-y-1">{item.lowVariants.map(v=><div key={v.key} className="flex justify-between gap-2 items-center text-[11px]"><span className="text-slate-700 break-words">{v.size} / {v.color}</span><span className={'shrink-0 rounded-full px-2 py-0.5 font-bold '+(v.quantity===0?'bg-rose-100 text-rose-800':'bg-amber-100 text-amber-800')}>{v.quantity===0?'Out of stock':v.quantity+' left'}</span></div>)}</div>}
+                            </button>
                           ))}
                         </div>
-                      )}
+                      </>}
                     </div>
                   </div>
                 )}
