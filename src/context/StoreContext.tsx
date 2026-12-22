@@ -1133,15 +1133,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Cancelled orders cannot change fulfillment status.', 'warning');
       return;
     }
+    if (target.orderStatus==='Delivered' && target.paymentStatus!==paymentStatus) {
+      showToast('Delivered orders have locked payment status.', 'warning');
+      return;
+    }
     if ((target.orderStatus==='Cancelled'||orderStatus==='Cancelled') &&
         target.paymentStatus!==paymentStatus &&
         !['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(target.paymentMethod)) {
       showToast('Cancelled cash-on-delivery orders have locked payment status.', 'warning');
       return;
     }
+    const effectivePaymentStatus: PaymentStatus=orderStatus==='Delivered'?'Paid':paymentStatus;
     if (isSupabaseConfigured) {
       try {
-        await updateOrderStatusRemote(orderId, orderStatus, paymentStatus);
+        await updateOrderStatusRemote(orderId, orderStatus, effectivePaymentStatus);
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Order status could not be updated.', 'warning');
         // Reconcile this order after a rejection, including a cancellation
@@ -1156,7 +1161,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
     setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus } : o))
+      prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus: effectivePaymentStatus } : o))
     );
     setTransactions((prev) =>
       prev.map((t) =>
@@ -1164,9 +1169,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? {
               ...t,
               status:
-                paymentStatus === 'Paid'
+                effectivePaymentStatus === 'Paid'
                   ? 'Completed'
-                  : paymentStatus === 'Refunded'
+                  : effectivePaymentStatus === 'Refunded'
                   ? 'Refunded'
                   : 'Pending',
             }
