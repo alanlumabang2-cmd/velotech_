@@ -297,6 +297,7 @@ export const TransactionManagementScreen: React.FC = () => {
   const orderDetails = (t: LedgerRow) => {
     const o = t.order;
     const isMock = t.source === 'mock';
+    const paymentLocked=!!o&&o.orderStatus==='Cancelled'&&!['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(o.paymentMethod);
     return <div className="grid xl:grid-cols-[1fr_1.2fr] gap-5 p-4 sm:p-5 bg-slate-50">
       <section className="min-w-0 space-y-3">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Order and customer details</h3>
@@ -320,9 +321,10 @@ export const TransactionManagementScreen: React.FC = () => {
             {o.orderStatus==='Cancelled'&&<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled order — fulfillment status locked.</span>}
           </label>
           <label className="text-xs font-semibold text-slate-700">Payment status
-            <select className={ledgerField+' block w-full mt-1 disabled:opacity-60'} value={o.paymentStatus} disabled={!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
+            <select className={ledgerField+' block w-full mt-1 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500'} value={o.paymentStatus} disabled={paymentLocked||!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
               <option value="Pending">Pending / Not Yet Verified</option><option value="Paid">Paid / Verified by Admin</option><option value="Refunded">Refunded</option>
             </select>
+            {paymentLocked?<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled Cash on Delivery order — payment status locked.</span>:o.orderStatus==='Cancelled'&&<span className="mt-1 block text-xs text-slate-500">E-wallet payment remains editable for verification and refunds.</span>}
           </label>
         </div>}
       </section>
