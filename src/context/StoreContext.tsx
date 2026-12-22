@@ -183,7 +183,7 @@ interface StoreContextValue {
     orderId: string,
     orderStatus: OrderStatus,
     paymentStatus: PaymentStatus
-  ) => void;
+  ) => Promise<void>;
   updateAdminSettings: (updates: Partial<AdminSettings>) => void;
   resetDatabase: () => void;
 }
@@ -1095,11 +1095,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (isSupabaseConfigured) void markAdminNotificationReadRemote(notificationId);
   };
 
-  const updateOrderAndTransactionStatus = (
+  const updateOrderAndTransactionStatus = async (
     orderId: string,
     orderStatus: OrderStatus,
     paymentStatus: PaymentStatus
   ) => {
+    const target = orders.find(o => o.id === orderId);
+    if (!target || role !== 'admin') {
+      showToast('Order not found or administrator access required.', 'warning');
+      return;
+    }
+    if (target.orderStatus === 'Cancelled' && orderStatus !== 'Cancelled') {
+      showToast('Cancelled orders cannot change fulfillment status.', 'warning');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      try {
+        await updateOrderStatusRemote(orderId, orderStatus, paymentStatus);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Order status could not be updated.', 'warning');
+        // Reconcile this order after a rejection, including a cancellation
+        // submitted by the customer while an administrator had the page open.
+        if (supabase) {
+          const { data } = await supabase.from('orders').select('order_status,payment_status').eq('id', orderId).maybeSingle();
+          if (data) setOrders(prev => prev.map(o => o.id === orderId ? {
+            ...o, orderStatus: data.order_status as OrderStatus, paymentStatus: data.payment_status as PaymentStatus,
+          } : o));
+        }
+        return;
+      }
+    }
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus } : o))
     );
@@ -1118,9 +1143,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : t
       )
     );
-    if (isSupabaseConfigured) {
-      void updateOrderStatusRemote(orderId, orderStatus, paymentStatus);
-    }
     showToast(`Order ${orderId} status updated.`, 'success');
   };
 
