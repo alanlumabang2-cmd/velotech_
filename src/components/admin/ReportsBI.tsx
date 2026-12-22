@@ -7,6 +7,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AdminDashboard } from './AdminDashboard';
+import { HistoricalAnalytics } from './HistoricalAnalytics';
 import { useStore } from '../../context/StoreContext';
 import { supabase } from '../../lib/supabase';
 import { ORG_MAP, ORGANIZATIONS } from '../../data/organizations';
@@ -20,6 +21,7 @@ import {
 
 type ReportTab =
   | 'unified-analytics'
+  | 'historical-analytics'
   | 'daily-sales'
   | 'weekly-sales'
   | 'monthly-sales'
@@ -44,7 +46,8 @@ const REPORT_TABS: { id: ReportTab; label: string }[] = [
   { id: 'customer', label: 'Customer Report' },
   { id: 'transaction', label: 'Transaction Report' },
   { id: 'org-performance', label: 'Organization Performance Report' },
-  { id: 'five-year-history', label: '5-Year Historical Dataset' },
+  { id: 'historical-analytics', label: 'Historical Analytics' },
+  { id: 'five-year-history', label: '5-Year Historical Summary' },
 ];
 
 interface HistoricalSalesRow {
@@ -338,7 +341,7 @@ export const ReportsBIScreen: React.FC = () => {
             Data Warehousing &amp; BI Analytics across Mountain Bikes, BMX Bikes, Bike Parts, and Cycling Accessories
           </p>
         </div>
-        {activeReport !== 'unified-analytics' && <div className="flex flex-wrap items-center gap-2 no-print">
+        {activeReport !== 'unified-analytics' && activeReport !== 'historical-analytics' && <div className="flex flex-wrap items-center gap-2 no-print">
           <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
             <input
@@ -387,7 +390,7 @@ export const ReportsBIScreen: React.FC = () => {
         ))}
       </div>
 
-      {activeReport === 'unified-analytics' ? <AdminDashboard analyticsOnly /> : <>
+      {activeReport === 'unified-analytics' ? <AdminDashboard analyticsOnly /> : activeReport === 'historical-analytics' ? <HistoricalAnalytics /> : <>
       {/* Five-year historical dataset overview */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

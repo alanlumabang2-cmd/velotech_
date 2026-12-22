@@ -209,6 +209,7 @@ type LedgerRow = {
   productSummary: string;
   organizations: string[];
   quantity: number | null;
+  demoArea?: string;
   amount: number;
   paymentMethod: string;
   date: string;
@@ -266,7 +267,7 @@ export const TransactionManagementScreen: React.FC = () => {
   }, [transactions, orders]);
   const mockRows = useMemo<LedgerRow[]>(() => mock.map(t => ({
     source: 'mock' as const, id: t.id, orderId: null, customerId: t.customer_code, customerName: t.customer_label,
-    productSummary: t.product_label, organizations: [t.organization], quantity: null,
+    productSummary: t.product_label, organizations: [t.organization], quantity: t.quantity, demoArea: t.demo_area,
     amount: t.amount, paymentMethod: displayPayment(t.payment_method), date: t.transaction_date, status: t.status
   })), [mock]);
   const filtered = useMemo(() => {
@@ -296,7 +297,7 @@ export const TransactionManagementScreen: React.FC = () => {
           <DetailField label="Date" value={t.date}/>
           <DetailField label="Customer ID" value={t.customerId}/>
           <DetailField label="Customer name" value={t.customerName}/>
-          <DetailField label="Contact number" value={o?.customerPhone}/>
+          {isMock ? <DetailField label="Mock province / area" value={t.demoArea}/> : <DetailField label="Contact number" value={o?.customerPhone}/>}
           <DetailField label="Delivery address" value={o?.deliveryAddress}/>
           <DetailField label="Payment method" value={t.paymentMethod}/>
           <DetailField label="Payment status" value={o?.paymentStatus}/>
@@ -328,7 +329,7 @@ export const TransactionManagementScreen: React.FC = () => {
           <div className="flex justify-between gap-3"><dt className="text-slate-500">Shipping</dt><dd>{o ? fmt(o.shippingFee) : 'Not recorded'}</dd></div>
           <div className="flex justify-between gap-3 border-t border-slate-100 pt-2 font-bold"><dt>{o ? 'Order total' : 'Transaction total'}</dt><dd>{fmt(o?.total ?? t.amount)}</dd></div>
         </dl>
-        {isMock && <p className="text-xs text-slate-500">Synthetic transaction for analytics. No real contact, delivery address, quantity, unit price or operational order is recorded.</p>}
+        {isMock && <p className="text-xs text-slate-500">Synthetic transaction for analytics. Location and quantity are simulated. No real contact, delivery address, unit price or operational order is recorded.</p>}
         {!isMock && !o && <p className="text-xs text-slate-500">Linked order details are unavailable; status editing is disabled.</p>}
       </section>
     </div>;

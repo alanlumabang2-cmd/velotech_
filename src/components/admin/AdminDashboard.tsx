@@ -133,7 +133,7 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
     Promise.allSettled([loadLive(),fetchMockTransactions()]).then(([l,d])=>{
       if(!active)return;
       if(l.status==='fulfilled')setLive(l.value);else {setLive(EMPTY);setError(String(l.reason));}
-      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_code,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:0}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
+      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_code,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:r.quantity}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
       else {setDemo([]);setDemoError(String(d.reason));}
       setLoading(false);
     });return()=>{active=false;};},[refresh]);
