@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   PlusCircle,
   Search,
@@ -218,17 +220,22 @@ type LedgerRow = {
   order?: Order;
 };
 const ledgerKey = (t: LedgerRow) => t.source + ':' + t.id;
+const detailId = (t: LedgerRow) => 'transaction-details-'+t.source+'-'+t.id;
+const prettyDate = (value: string) => {
+  const date=new Date(value.slice(0,10)+'T00:00:00Z');
+  return Number.isNaN(date.valueOf())?value:date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+};
 const displayPayment = (method: string) => method === 'Cash on Delivery' ? 'Cash On Delivery' : method === 'GCash / E-Wallet' ? 'GCash' : method;
 const sourceName = (source: LedgerSource) => source === 'live' ? 'Live' : source === 'mock' ? 'Mock' : 'Combined';
 const ledgerField = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800';
 const statusClass = (status: string) => status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : status === 'Cancelled' || status === 'Refunded' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800';
 
 function DetailField({ label, value }: { label: string; value: React.ReactNode }) {
-  return <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 min-w-0"><dt className="text-[10px] uppercase tracking-wide font-semibold text-slate-500">{label}</dt><dd className="mt-1 text-xs text-slate-800 break-words">{value || 'Not recorded'}</dd></div>;
+  return <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 min-w-0"><dt className="text-[10px] uppercase tracking-wide font-semibold text-slate-500">{label}</dt><dd className="mt-1.5 text-sm font-medium text-slate-800 break-words whitespace-normal">{value===null||value===undefined||value===''?'Not recorded':value}</dd></div>;
 }
 
 export const TransactionManagementScreen: React.FC = () => {
-  const { transactions, orders, selectedOrg, adminSettings, updateOrderAndTransactionStatus } = useStore();
+  const { transactions, orders, customers, selectedOrg, adminSettings, updateOrderAndTransactionStatus } = useStore();
   const [source, setSource] = useState<LedgerSource>('live');
   const [mock, setMock] = useState<MockTransaction[]>([]);
   const [mockLoading, setMockLoading] = useState(true);
@@ -263,6 +270,7 @@ export const TransactionManagementScreen: React.FC = () => {
     return () => { active = false; };
   }, [refresh]);
 
+  const customerById=useMemo(()=>new Map(customers.map(c=>[c.id,c])),[customers]);
   const liveRows = useMemo<LedgerRow[]>(() => {
     const orderMap = new Map(orders.map(o => [o.id, o]));
     return transactions.map(t => {
@@ -286,7 +294,7 @@ export const TransactionManagementScreen: React.FC = () => {
       (statusFilter === 'all' || t.status === statusFilter) &&
       (paymentFilter === 'all' || t.paymentMethod === paymentFilter) &&
       (!from || t.date >= from) && (!to || t.date <= to) &&
-      (!q || [t.id, t.orderId ?? '', t.customerId, t.customerName, t.productSummary].some(v => v.toLowerCase().includes(q)))
+      (!q || [t.id, t.orderId ?? '', t.customerId, t.customerName, t.productSummary,t.order?.customerPhone??'',...(t.order?.items.map(i=>i.productName)??[])].some(v => v.toLowerCase().includes(q)))
     ).sort((a,b) => b.date.localeCompare(a.date) || (a.source === b.source ? b.id.localeCompare(a.id) : a.source === 'live' ? -1 : 1));
   }, [source, liveRows, mockRows, mockError, selectedOrg, statusFilter, paymentFilter, from, to, search]);
   useEffect(() => { setPage(0); setExpanded(null); }, [source, selectedOrg, statusFilter, paymentFilter, from, to, search]);
@@ -297,26 +305,30 @@ export const TransactionManagementScreen: React.FC = () => {
   const orderDetails = (t: LedgerRow) => {
     const o = t.order;
     const isMock = t.source === 'mock';
+    const customer=isMock?undefined:customerById.get(t.customerId);
     const isWalletPayment=!!o&&['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(o.paymentMethod);
     const cancelledWallet=!!o&&o.orderStatus==='Cancelled'&&isWalletPayment;
     const delivered=!!o&&o.orderStatus==='Delivered';
     const paymentLocked=delivered||(!!o&&o.orderStatus==='Cancelled'&&!isWalletPayment);
     const walletRefunded=isWalletPayment&&o?.paymentStatus==='Refunded';
     const paymentLabel=o?.paymentStatus==='Paid'&&isWalletPayment&&!delivered?'Paid / Not Refunded':o?.paymentStatus==='Pending'?'Pending / Not Yet Verified':o?.paymentStatus;
-    return <div className="grid xl:grid-cols-[1fr_1.2fr] gap-5 p-4 sm:p-5 bg-slate-50">
+    return <div id={detailId(t)} className="border-y border-emerald-100 bg-slate-50/90 px-4 py-5 sm:px-5">
+      <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-5">
       <section className="min-w-0 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Order and customer details</h3>
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <DetailField label={isMock ? 'Mock transaction ID' : 'Order ID'} value={isMock ? t.id : t.orderId}/>
-          <DetailField label="Date" value={t.date}/>
-          <DetailField label="Customer ID" value={t.customerId}/>
+        <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Order &amp; customer details</h3><span className={'rounded-full px-2 py-1 text-[10px] font-bold '+(isMock?'bg-amber-100 text-amber-800':'bg-emerald-100 text-emerald-800')}>{isMock?'DEMO · READ ONLY':'LIVE'}</span></div>
+        <dl className="grid grid-cols-2 gap-2.5">
+          <DetailField label={isMock ? 'Mock transaction ID' : 'Order ID'} value={isMock ? t.id : <span className="font-mono text-xs">{t.orderId??'Not recorded'}</span>}/>
+          <DetailField label="Order date" value={prettyDate(t.date)}/>
+          <DetailField label="Customer ID" value={<span className="font-mono text-xs break-all">{t.customerId}</span>}/>
           <DetailField label="Customer name" value={t.customerName}/>
-          {isMock ? <DetailField label="Mock province / area" value={t.demoArea}/> : <DetailField label="Contact number" value={o?.customerPhone}/>}
+          <DetailField label={isMock?'Mock province / area':'Rider profile'} value={isMock?t.demoArea:customer?.riderProfile}/>
+          <DetailField label="Contact number" value={o?.customerPhone}/>
+          <DetailField label="Customer address" value={customer?.address}/>
           <DetailField label="Delivery address" value={o?.deliveryAddress}/>
           <DetailField label="Payment method" value={t.paymentMethod}/>
-          <DetailField label="Payment status" value={o? <span className={walletRefunded?'inline-flex rounded-full px-2 py-1 font-bold bg-rose-100 text-rose-800':''}>{paymentLabel}</span>:undefined}/>
-          <DetailField label={isMock ? 'Transaction status' : 'Order status'} value={isMock ? t.status : o?.orderStatus}/>
-          <DetailField label="Data source" value={isMock ? 'Mock (synthetic, read-only)' : 'Live'}/>
+          <DetailField label="Payment status" value={o? <span className={walletRefunded?'inline-flex rounded-full px-2 py-1 font-bold bg-rose-100 text-rose-800':o.paymentStatus==='Paid'?'font-semibold text-emerald-700':''}>{paymentLabel}</span>:undefined}/>
+          <DetailField label={isMock ? 'Transaction status' : 'Order status'} value={<span className={'inline-flex rounded-full px-2 py-1 text-xs font-semibold '+statusClass(isMock?t.status:o?.orderStatus==='Delivered'?'Completed':o?.orderStatus??t.status)}>{isMock?t.status:o?.orderStatus??'Not recorded'}</span>}/>
+          <DetailField label={isMock?'Data source':'Transaction ID'} value={isMock?'Mock (synthetic, read-only)':<span className="font-mono text-xs break-all">{t.id}</span>}/>
         </dl>
         {!isMock && o && <div className="grid sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3">
           <label className="text-xs font-semibold text-slate-700">Order fulfillment status
@@ -336,20 +348,22 @@ export const TransactionManagementScreen: React.FC = () => {
         </div>}
       </section>
       <section className="min-w-0 space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Products and totals</h3>
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Products &amp; order totals</h3>
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
           <table className="w-full text-xs text-left"><thead className="bg-slate-100 text-slate-500 uppercase text-[10px]"><tr><th className="px-3 py-2">Product</th><th className="px-3 py-2 text-right">Qty</th><th className="px-3 py-2 text-right whitespace-nowrap">Unit price</th><th className="px-3 py-2 text-right whitespace-nowrap">Line total</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{o?.items.length ? o.items.map((item,i)=><tr key={i}><td className="px-3 py-3 font-medium">{item.productName}<span className="block text-slate-500">{[item.selectedSize,item.selectedColor].filter(Boolean).join(' · ')}</span></td><td className="px-3 py-3 text-right">{item.quantity}</td><td className="px-3 py-3 text-right">{fmt(item.unitPrice)}</td><td className="px-3 py-3 text-right font-semibold">{fmt(item.unitPrice*item.quantity)}</td></tr>) : <tr><td className="px-3 py-3">{t.productSummary}</td><td className="px-3 py-3 text-right">{t.quantity ?? '—'}</td><td className="px-3 py-3 text-right">—</td><td className="px-3 py-3 text-right">{isMock ? fmt(t.amount) : '—'}</td></tr>}</tbody>
           </table>
         </div>
-        <dl className="rounded-xl bg-white border border-slate-200 p-3 text-sm space-y-2">
-          <div className="flex justify-between gap-3"><dt className="text-slate-500">Subtotal</dt><dd>{o ? fmt(o.subtotal) : 'Not recorded'}</dd></div>
-          <div className="flex justify-between gap-3"><dt className="text-slate-500">Shipping</dt><dd>{o ? fmt(o.shippingFee) : 'Not recorded'}</dd></div>
-          <div className="flex justify-between gap-3 border-t border-slate-100 pt-2 font-bold"><dt>{o ? 'Order total' : 'Transaction total'}</dt><dd>{fmt(o?.total ?? t.amount)}</dd></div>
+        <dl className="ml-auto w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 text-sm space-y-3 tabular-nums">
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Subtotal</dt><dd className="font-medium">{o ? fmt(o.subtotal) : 'Not recorded'}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Discount</dt><dd className="text-slate-500">Not recorded</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Shipping</dt><dd className="font-medium">{o ? fmt(o.shippingFee) : 'Not recorded'}</dd></div>
+          <div className="flex justify-between gap-3 border-t border-slate-200 pt-3 font-extrabold text-slate-900"><dt>{o ? 'Grand total' : 'Transaction total'}</dt><dd className="text-emerald-800">{fmt(o?.total ?? t.amount)}</dd></div>
         </dl>
         {isMock && <p className="text-xs text-slate-500">Synthetic transaction for analytics. Location and quantity are simulated. No real contact, delivery address, unit price or operational order is recorded.</p>}
         {!isMock && !o && <p className="text-xs text-slate-500">Linked order details are unavailable; status editing is disabled.</p>}
       </section>
+      </div>
     </div>;
   };
 
@@ -373,22 +387,42 @@ export const TransactionManagementScreen: React.FC = () => {
     </div>
     <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs sm:text-sm">
-          <thead className="bg-slate-50 text-[11px] uppercase text-slate-500"><tr>{['Transaction ID','Customer','Date','Products','Qty','Amount','Payment method','Status','Details'].map(h=><th className="px-4 py-3 whitespace-nowrap" key={h}>{h}</th>)}</tr></thead>
+        <table className="w-full min-w-[980px] table-fixed text-left text-xs">
+          <colgroup><col style={{width:'13%'}}/><col style={{width:'16%'}}/><col style={{width:'10%'}}/><col style={{width:'19%'}}/><col style={{width:'10%'}}/><col style={{width:'10%'}}/><col style={{width:'14%'}}/><col style={{width:'8%'}}/></colgroup>
+          <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500"><tr>{['Order / Transaction','Customer','Order Date','Products','Amount','Payment Method','Status / Fulfillment','Details'].map(h=><th className="px-3 py-3 font-semibold" key={h}>{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">
-            {current.map(t=><React.Fragment key={ledgerKey(t)}>
-              <tr className="hover:bg-slate-50/70">
-                <td className="px-4 py-3"><span className={'rounded-full px-2 py-1 text-[10px] font-bold '+(t.source==='mock'?'bg-amber-50 text-amber-800':'bg-emerald-50 text-emerald-700')}>{sourceName(t.source)}</span><p className="mt-1 font-mono text-xs font-semibold break-all">{t.id}</p></td>
-                <td className="px-4 py-3 font-semibold text-slate-800">{t.customerName}</td>
-                <td className="px-4 py-3 whitespace-nowrap text-slate-500">{t.date}</td>
-                <td className="px-4 py-3 max-w-[220px] truncate" title={t.productSummary}>{t.productSummary}</td>
-                <td className="px-4 py-3">{t.quantity ?? '—'}</td><td className="px-4 py-3 font-bold whitespace-nowrap">{fmt(t.amount)}</td>
-                <td className="px-4 py-3 text-slate-600">{t.paymentMethod}</td>
-                <td className="px-4 py-3"><span className={'rounded-full px-2.5 py-1 text-[11px] font-bold '+statusClass(t.status)}>{t.status}</span></td>
-                <td className="px-4 py-3 text-right"><button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-emerald-400 hover:text-emerald-700 whitespace-nowrap" aria-expanded={expanded===ledgerKey(t)} onClick={()=>setExpanded(v=>v===ledgerKey(t)?null:ledgerKey(t))}><Eye className="w-3.5 h-3.5"/>{expanded===ledgerKey(t)?'Hide':'View'}</button></td>
+            {current.map(t=>{
+              const isOpen=expanded===ledgerKey(t);
+              const order=t.order;
+              const productText=order?.items.length?order.items.map(item=>item.productName+' ×'+item.quantity).join(', '):t.productSummary;
+              const countText=order?.items.length?formatNumber(order.items.length)+' product line'+(order.items.length===1?'':'s')+(t.quantity!==null?' · '+formatNumber(t.quantity)+' units':''):t.quantity!==null?formatNumber(t.quantity)+' units':null;
+              return <React.Fragment key={ledgerKey(t)}>
+              <tr className={isOpen?'bg-emerald-50/30':'hover:bg-slate-50/70'}>
+                <td className="px-3 py-4 align-top">
+                  <span className={'inline-flex rounded-full px-2 py-1 text-[10px] font-bold '+(t.source==='mock'?'bg-amber-100 text-amber-800':'bg-emerald-100 text-emerald-800')}>{sourceName(t.source)}</span>
+                  <p className="mt-2 font-mono text-xs font-semibold text-slate-900 break-all">{t.orderId??t.id}</p>
+                  {t.orderId&&<p className="mt-1 text-[10px] font-mono text-slate-500 break-all">{t.id}</p>}
+                </td>
+                <td className="px-3 py-4 align-top"><p className="font-semibold text-slate-800 break-words">{t.customerName}</p>
+                  {order?.customerPhone&&<p className="mt-1 text-[11px] text-slate-600 break-all">{order.customerPhone}</p>}
+                  <p title={t.customerId} className="mt-1 text-[10px] font-mono text-slate-400 break-all line-clamp-2">{t.customerId}</p>
+                </td>
+                <td className="px-3 py-4 align-top text-slate-600"><time dateTime={t.date}>{prettyDate(t.date)}</time></td>
+                <td className="px-3 py-4 align-top"><p className="text-slate-700 leading-relaxed break-words line-clamp-2" title={productText}>{productText}</p>{countText&&<p className="mt-1 text-[10px] text-slate-500">{countText}</p>}</td>
+                <td className="px-3 py-4 align-top font-bold text-slate-900 tabular-nums break-words">{fmt(t.amount)}</td>
+                <td className="px-3 py-4 align-top text-slate-600 break-words">{t.paymentMethod}</td>
+                <td className="px-3 py-4 align-top">
+                  <span className={'inline-flex rounded-full px-2 py-1 text-[10px] font-bold '+statusClass(t.status)}>{t.status}</span>
+                  {t.source==='live'&&order&&<select aria-label={'Order fulfillment for '+order.id} title="Order fulfillment status" className="mt-2 block w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-emerald-400 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed" value={order.orderStatus} disabled={order.orderStatus==='Cancelled'||!!updatingOrder} onChange={e=>void changeOrderStatus(order.id,e.target.value as OrderStatus,order.paymentStatus)}>
+                    {(order.orderStatus==='Cancelled'?['Cancelled']:['Pending','Processing','Shipped','Delivered','Cancelled']).map(status=><option key={status}>{status}</option>)}
+                  </select>}
+                  {t.source==='mock'&&<p className="mt-1 text-[10px] text-slate-500">Read-only</p>}
+                </td>
+                <td className="px-2 py-4 align-top text-right"><button type="button" className={'inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold whitespace-nowrap '+(isOpen?'border-emerald-200 bg-emerald-50 text-emerald-800':'border-slate-200 bg-white text-slate-700 hover:border-emerald-400 hover:text-emerald-700')} aria-expanded={isOpen} aria-controls={isOpen?detailId(t):undefined} onClick={()=>setExpanded(v=>v===ledgerKey(t)?null:ledgerKey(t))}>{isOpen?'Hide':'View'}{isOpen?<ChevronUp size={13}/>:<ChevronDown size={13}/>}</button></td>
               </tr>
-              {expanded===ledgerKey(t)&&<tr><td colSpan={9}>{orderDetails(t)}</td></tr>}
-            </React.Fragment>)}
+              {isOpen&&<tr><td colSpan={8} className="p-0">{orderDetails(t)}</td></tr>}
+            </React.Fragment>;
+            })}
           </tbody>
         </table>
       </div>
