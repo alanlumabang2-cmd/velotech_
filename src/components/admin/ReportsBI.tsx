@@ -6,6 +6,7 @@ import {
   Printer,
   TrendingUp,
 } from 'lucide-react';
+import { AdminDashboard } from './AdminDashboard';
 import { useStore } from '../../context/StoreContext';
 import { supabase } from '../../lib/supabase';
 import { ORG_MAP, ORGANIZATIONS } from '../../data/organizations';
@@ -18,6 +19,7 @@ import {
 } from '../Charts';
 
 type ReportTab =
+  | 'unified-analytics'
   | 'daily-sales'
   | 'weekly-sales'
   | 'monthly-sales'
@@ -31,6 +33,7 @@ type ReportTab =
   | 'five-year-history';
 
 const REPORT_TABS: { id: ReportTab; label: string }[] = [
+  { id: 'unified-analytics', label: 'Unified Analytics' },
   { id: 'daily-sales', label: 'Daily Sales Report' },
   { id: 'weekly-sales', label: 'Weekly Sales Report' },
   { id: 'monthly-sales', label: 'Monthly Sales Report' },
@@ -65,7 +68,7 @@ export const ReportsBIScreen: React.FC = () => {
     showToast,
   } = useStore();
 
-  const [activeReport, setActiveReport] = useState<ReportTab>('five-year-history');
+  const [activeReport, setActiveReport] = useState<ReportTab>('unified-analytics');
   const [dateFrom, setDateFrom] = useState('2022-01-01');
   const [dateTo, setDateTo] = useState('2026-12-31');
   const [historicalRows, setHistoricalRows] = useState<HistoricalSalesRow[]>([]);
@@ -335,7 +338,7 @@ export const ReportsBIScreen: React.FC = () => {
             Data Warehousing &amp; BI Analytics across Mountain Bikes, BMX Bikes, Bike Parts, and Cycling Accessories
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 no-print">
+        {activeReport !== 'unified-analytics' && <div className="flex flex-wrap items-center gap-2 no-print">
           <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
             <input
@@ -364,9 +367,27 @@ export const ReportsBIScreen: React.FC = () => {
           >
             <Download className="w-3.5 h-3.5" /> Export Report (CSV)
           </button>
-        </div>
+        </div>}
       </div>
 
+      {/* Report Selector Tabs */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-2.5 flex flex-wrap gap-1.5 no-print">
+        {REPORT_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveReport(tab.id)}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              activeReport === tab.id
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeReport === 'unified-analytics' ? <AdminDashboard analyticsOnly /> : <>
       {/* Five-year historical dataset overview */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -443,23 +464,6 @@ export const ReportsBIScreen: React.FC = () => {
             primaryLabel="Org Sales"
           />
         </div>
-      </div>
-
-      {/* Report Selector Tabs */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-2.5 flex flex-wrap gap-1.5 no-print">
-        {REPORT_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveReport(tab.id)}
-            className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              activeReport === tab.id
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
       </div>
 
       {/* Report Content */}
@@ -757,6 +761,7 @@ export const ReportsBIScreen: React.FC = () => {
           </div>
         </div>
       )}
+      </>}
     </div>
   );
 };

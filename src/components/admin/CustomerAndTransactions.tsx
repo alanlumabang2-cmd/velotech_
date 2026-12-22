@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,8 +10,9 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ORG_MAP } from '../../data/organizations';
-import { Customer, OrderStatus, PaymentMethod, PaymentStatus, Transaction } from '../../types';
-import { formatCurrency } from '../../utils/format';
+import { Customer, Order, OrderStatus, PaymentMethod, PaymentStatus, Transaction } from '../../types';
+import { formatCurrency, formatNumber } from '../../utils/format';
+import { fetchMockTransactions, MockTransaction } from '../../lib/mockTransactions';
 
 // ==================== SCREEN 10: CUSTOMER MANAGEMENT ====================
 export const CustomerManagementScreen: React.FC = () => {
@@ -198,245 +199,187 @@ export const CustomerManagementScreen: React.FC = () => {
 };
 
 // ==================== SCREEN 11: SALES / TRANSACTION MANAGEMENT ====================
+type LedgerSource = 'live' | 'mock' | 'combined';
+type LedgerRow = {
+  source: 'live' | 'mock';
+  id: string;
+  orderId: string | null;
+  customerId: string;
+  customerName: string;
+  productSummary: string;
+  organizations: string[];
+  quantity: number | null;
+  amount: number;
+  paymentMethod: string;
+  date: string;
+  status: string;
+  order?: Order;
+};
+const ledgerKey = (t: LedgerRow) => t.source + ':' + t.id;
+const displayPayment = (method: string) => method === 'Cash on Delivery' ? 'Cash On Delivery' : method === 'GCash / E-Wallet' ? 'GCash' : method;
+const sourceName = (source: LedgerSource) => source === 'live' ? 'Live' : source === 'mock' ? 'Mock' : 'Combined';
+const ledgerField = 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800';
+const statusClass = (status: string) => status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : status === 'Cancelled' || status === 'Refunded' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800';
+
+function DetailField({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="rounded-xl border border-slate-200 bg-white px-3 py-3 min-w-0"><dt className="text-[10px] uppercase tracking-wide font-semibold text-slate-500">{label}</dt><dd className="mt-1 text-xs text-slate-800 break-words">{value || 'Not recorded'}</dd></div>;
+}
+
 export const TransactionManagementScreen: React.FC = () => {
-  const {
-    transactions,
-    orders,
-    selectedOrg,
-    adminSettings,
-    updateOrderAndTransactionStatus,
-  } = useStore();
-
+  const { transactions, orders, selectedOrg, adminSettings, updateOrderAndTransactionStatus } = useStore();
+  const [source, setSource] = useState<LedgerSource>('live');
+  const [mock, setMock] = useState<MockTransaction[]>([]);
+  const [mockLoading, setMockLoading] = useState(true);
+  const [mockError, setMockError] = useState('');
+  const [refresh, setRefresh] = useState(0);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'Completed' | 'Pending' | 'Refunded' | 'Cancelled'>('all');
-  const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentMethod>('all');
-  const [selectedTxn, setSelectedTxn] = useState<Transaction | null>(null);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [paymentFilter, setPaymentFilter] = useState('all');
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const pageSize = 20;
+  const fmt = (n: number) => formatCurrency(n, adminSettings.currency);
 
-  const cancelledOrderIds = useMemo(() => new Set(orders.filter((o) => o.orderStatus === 'Cancelled').map((o) => o.id)), [orders]);
-  const filtered = useMemo(() => {
-    return transactions.filter((t) => {
-      if (selectedOrg !== 'all' && !t.organizations.includes(selectedOrg)) return false;
-      if (statusFilter !== 'all' && (cancelledOrderIds.has(t.orderId) ? 'Cancelled' : t.status) !== statusFilter) return false;
-      if (paymentFilter !== 'all' && t.paymentMethod !== paymentFilter) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        return (
-          t.id.toLowerCase().includes(q) ||
-          t.orderId.toLowerCase().includes(q) ||
-          t.customerName.toLowerCase().includes(q) ||
-          t.productSummary.toLowerCase().includes(q)
-        );
-      }
-      return true;
+  useEffect(() => {
+    let active = true;
+    setMockLoading(true); setMockError('');
+    fetchMockTransactions().then(rows => {
+      if (!active) return;
+      setMock(rows);
+      if (!rows.length) setMockError('No mock transactions were returned. Check administrator access.');
+    }).catch(error => { if (active) { setMock([]); setMockError(String(error.message ?? error)); } })
+      .finally(() => { if (active) setMockLoading(false); });
+    return () => { active = false; };
+  }, [refresh]);
+
+  const liveRows = useMemo<LedgerRow[]>(() => {
+    const orderMap = new Map(orders.map(o => [o.id, o]));
+    return transactions.map(t => {
+      const order = orderMap.get(t.orderId);
+      return { source: 'live' as const, id: t.id, orderId: t.orderId, customerId: t.customerId, customerName: t.customerName,
+        productSummary: t.productSummary, organizations: t.organizations, quantity: t.totalQuantity,
+        amount: t.amount, paymentMethod: displayPayment(t.paymentMethod), date: t.date,
+        status: order?.orderStatus === 'Cancelled' ? 'Cancelled' : order?.paymentStatus === 'Refunded' ? 'Refunded' : t.status, order };
     });
-  }, [transactions, selectedOrg, statusFilter, paymentFilter, search, cancelledOrderIds]);
+  }, [transactions, orders]);
+  const mockRows = useMemo<LedgerRow[]>(() => mock.map(t => ({
+    source: 'mock' as const, id: t.id, orderId: null, customerId: t.customer_code, customerName: t.customer_label,
+    productSummary: t.product_label, organizations: [t.organization], quantity: null,
+    amount: t.amount, paymentMethod: displayPayment(t.payment_method), date: t.transaction_date, status: t.status
+  })), [mock]);
+  const filtered = useMemo(() => {
+    const rows = source === 'live' ? liveRows : source === 'mock' ? mockRows : mockError ? [] : [...liveRows, ...mockRows];
+    const q = search.trim().toLowerCase();
+    return rows.filter(t =>
+      (selectedOrg === 'all' || t.organizations.includes(selectedOrg)) &&
+      (statusFilter === 'all' || t.status === statusFilter) &&
+      (paymentFilter === 'all' || t.paymentMethod === paymentFilter) &&
+      (!from || t.date >= from) && (!to || t.date <= to) &&
+      (!q || [t.id, t.orderId ?? '', t.customerId, t.customerName, t.productSummary].some(v => v.toLowerCase().includes(q)))
+    ).sort((a,b) => b.date.localeCompare(a.date) || (a.source === b.source ? b.id.localeCompare(a.id) : a.source === 'live' ? -1 : 1));
+  }, [source, liveRows, mockRows, mockError, selectedOrg, statusFilter, paymentFilter, from, to, search]);
+  useEffect(() => { setPage(0); setExpanded(null); }, [source, selectedOrg, statusFilter, paymentFilter, from, to, search]);
+  const maxPage = Math.max(0, Math.ceil(filtered.length / pageSize) - 1);
+  const currentPage = Math.min(page, maxPage);
+  const current = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 
-  const linkedOrder = selectedTxn
-    ? orders.find((o) => o.id === selectedTxn.orderId)
-    : null;
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold text-slate-900">Sales & Transaction Management</h1>
-        <p className="text-xs text-slate-500">
-          Real-time sales ledger for{' '}
-          <strong>{selectedOrg === 'all' ? 'All 4 Organizations' : ORG_MAP[selectedOrg].name}</strong>
-        </p>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search transaction ID, order ID, customer, or product..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-        </div>
-        <select
-          value={paymentFilter}
-          onChange={(e) => setPaymentFilter(e.target.value as 'all' | PaymentMethod)}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white"
-        >
-          <option value="all">All Payment Methods</option>
-          <option value="GCash">GCash</option>
-          <option value="PayMaya">PayMaya</option>
-          <option value="Cash On Delivery">Cash On Delivery</option>
-          <option value="Go-Tyme">Go-Tyme</option>
-          <option value="GCash / E-Wallet">Legacy: GCash / E-Wallet</option>
-          <option value="Cash on Delivery">Legacy: Cash on Delivery</option>
-        </select>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white"
-        >
-          <option value="all">All Statuses</option>
-          <option value="Completed">Completed</option>
-          <option value="Pending">Pending</option>
-          <option value="Refunded">Refunded</option>
-          <option value="Cancelled">Cancelled</option>
-        </select>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Transaction ID</th>
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Products</th>
-                <th className="px-4 py-3">Qty</th>
-                <th className="px-4 py-3">Amount</th>
-                <th className="px-4 py-3">Payment Method</th>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((t) => (
-                <tr key={t.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3 font-mono font-bold text-slate-900">{t.id}</td>
-                  <td className="px-4 py-3 font-semibold text-slate-800">{t.customerName}</td>
-                  <td className="px-4 py-3 text-slate-700 max-w-[200px] truncate">
-                    {t.productSummary}
-                  </td>
-                  <td className="px-4 py-3 font-semibold">{t.totalQuantity}</td>
-                  <td className="px-4 py-3 font-bold text-slate-900">
-                    {formatCurrency(t.amount, adminSettings.currency)}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{t.paymentMethod}</td>
-                  <td className="px-4 py-3 text-slate-500">{t.date}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
-                        cancelledOrderIds.has(t.orderId)
-                          ? 'bg-rose-100 text-rose-700'
-                          : t.status === 'Completed'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : t.status === 'Refunded'
-                          ? 'bg-rose-100 text-rose-700'
-                          : 'bg-amber-100 text-amber-700'
-                      }`}
-                    >
-                      {cancelledOrderIds.has(t.orderId) ? 'Cancelled' : t.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => setSelectedTxn(t)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
-                    >
-                      Inspect
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+  const orderDetails = (t: LedgerRow) => {
+    const o = t.order;
+    const isMock = t.source === 'mock';
+    return <div className="grid xl:grid-cols-[1fr_1.2fr] gap-5 p-4 sm:p-5 bg-slate-50">
+      <section className="min-w-0 space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Order and customer details</h3>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <DetailField label={isMock ? 'Mock transaction ID' : 'Order ID'} value={isMock ? t.id : t.orderId}/>
+          <DetailField label="Date" value={t.date}/>
+          <DetailField label="Customer ID" value={t.customerId}/>
+          <DetailField label="Customer name" value={t.customerName}/>
+          <DetailField label="Contact number" value={o?.customerPhone}/>
+          <DetailField label="Delivery address" value={o?.deliveryAddress}/>
+          <DetailField label="Payment method" value={t.paymentMethod}/>
+          <DetailField label="Payment status" value={o?.paymentStatus}/>
+          <DetailField label={isMock ? 'Transaction status' : 'Order status'} value={isMock ? t.status : o?.orderStatus}/>
+          <DetailField label="Data source" value={isMock ? 'Mock (synthetic, read-only)' : 'Live'}/>
+        </dl>
+        {!isMock && o && <div className="grid sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3">
+          <label className="text-xs font-semibold text-slate-700">Order fulfillment status
+            <select className={ledgerField+' block w-full mt-1'} value={o.orderStatus} onChange={e=>updateOrderAndTransactionStatus(o.id,e.target.value as OrderStatus,o.paymentStatus)}>
+              {['Pending','Processing','Shipped','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-700">Payment status
+            <select className={ledgerField+' block w-full mt-1'} value={o.paymentStatus} onChange={e=>updateOrderAndTransactionStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
+              <option value="Pending">Pending / Not Yet Verified</option><option value="Paid">Paid / Verified by Admin</option><option value="Refunded">Refunded</option>
+            </select>
+          </label>
+        </div>}
+      </section>
+      <section className="min-w-0 space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Products and totals</h3>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full text-xs text-left"><thead className="bg-slate-100 text-slate-500 uppercase text-[10px]"><tr><th className="px-3 py-2">Product</th><th className="px-3 py-2 text-right">Qty</th><th className="px-3 py-2 text-right whitespace-nowrap">Unit price</th><th className="px-3 py-2 text-right whitespace-nowrap">Line total</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">{o?.items.length ? o.items.map((item,i)=><tr key={i}><td className="px-3 py-3 font-medium">{item.productName}<span className="block text-slate-500">{[item.selectedSize,item.selectedColor].filter(Boolean).join(' · ')}</span></td><td className="px-3 py-3 text-right">{item.quantity}</td><td className="px-3 py-3 text-right">{fmt(item.unitPrice)}</td><td className="px-3 py-3 text-right font-semibold">{fmt(item.unitPrice*item.quantity)}</td></tr>) : <tr><td className="px-3 py-3">{t.productSummary}</td><td className="px-3 py-3 text-right">{t.quantity ?? '—'}</td><td className="px-3 py-3 text-right">—</td><td className="px-3 py-3 text-right">{isMock ? fmt(t.amount) : '—'}</td></tr>}</tbody>
           </table>
         </div>
+        <dl className="rounded-xl bg-white border border-slate-200 p-3 text-sm space-y-2">
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Subtotal</dt><dd>{o ? fmt(o.subtotal) : 'Not recorded'}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-slate-500">Shipping</dt><dd>{o ? fmt(o.shippingFee) : 'Not recorded'}</dd></div>
+          <div className="flex justify-between gap-3 border-t border-slate-100 pt-2 font-bold"><dt>{o ? 'Order total' : 'Transaction total'}</dt><dd>{fmt(o?.total ?? t.amount)}</dd></div>
+        </dl>
+        {isMock && <p className="text-xs text-slate-500">Synthetic transaction for analytics. No real contact, delivery address, quantity, unit price or operational order is recorded.</p>}
+        {!isMock && !o && <p className="text-xs text-slate-500">Linked order details are unavailable; status editing is disabled.</p>}
+      </section>
+    </div>;
+  };
+
+  return <div className="space-y-5">
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div><h1 className="text-2xl font-extrabold text-slate-900">Sales & Transaction Management</h1><p className="text-xs text-slate-500">Transaction ledger for <strong>{selectedOrg === 'all' ? 'All 4 Organizations' : ORG_MAP[selectedOrg].name}</strong></p></div>
+      <div className="flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-slate-600">Data source<select className={ledgerField+' block min-w-32 mt-1'} value={source} onChange={e=>setSource(e.target.value as LedgerSource)}><option value="live">Live</option><option value="mock">Mock</option><option value="combined">Combined</option></select></label>
+      {source !== 'live' && <button className={ledgerField+' font-semibold'} onClick={()=>setRefresh(v=>v+1)} disabled={mockLoading}>{mockLoading?'Loading…':'Refresh mock'}</button>}</div>
+    </header>
+    {source !== 'live' && <p className="text-xs text-slate-500">{source === 'mock' ? 'Synthetic historical transactions (2022–2026).' : 'Live and synthetic historical transactions.'} Mock customers are fictional and rows are read-only.</p>}
+    {source !== 'live' && mockError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{mockError}</p>}
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+      <div className="relative"><Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search transaction, customer, order or product…" className={ledgerField+' w-full pl-9'} aria-label="Search transactions"/></div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <label className="text-xs font-semibold text-slate-600">From<input type="date" className={ledgerField+' block w-full mt-1'} value={from} max={to || undefined} onChange={e=>setFrom(e.target.value)}/></label>
+        <label className="text-xs font-semibold text-slate-600">To<input type="date" className={ledgerField+' block w-full mt-1'} value={to} min={from || undefined} onChange={e=>setTo(e.target.value)}/></label>
+        <label className="text-xs font-semibold text-slate-600">Payment method<select className={ledgerField+' block w-full mt-1'} value={paymentFilter} onChange={e=>setPaymentFilter(e.target.value)}><option value="all">All Payment Methods</option>{['GCash','PayMaya','Cash On Delivery','Go-Tyme'].map(m=><option key={m}>{m}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-600">Status<select className={ledgerField+' block w-full mt-1'} value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">All Statuses</option>{['Completed','Pending','Refunded','Cancelled'].map(s=><option key={s}>{s}</option>)}</select></label>
       </div>
-
-      {selectedTxn && linkedOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="font-bold text-lg text-slate-900">
-                  Transaction {selectedTxn.id}
-                </h3>
-                <p className="text-xs text-slate-500">Order Reference: {linkedOrder.id}</p>
-              </div>
-              <button
-                onClick={() => setSelectedTxn(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {linkedOrder.items.map((it, idx) => (
-                <div key={idx} className="p-3 rounded-2xl bg-slate-50 flex items-center gap-3 text-xs">
-                  <img src={it.image} alt={it.productName} className="w-12 h-10 object-contain rounded bg-white p-1" />
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold text-slate-900">{it.productName}</div>
-                    <div className="text-slate-500">
-                      {ORG_MAP[it.organization].shortName} &bull; Qty {it.quantity}
-                    </div>
-                  </div>
-                  <div className="font-bold">{formatCurrency(it.unitPrice * it.quantity, adminSettings.currency)}</div>
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Order Fulfillment Status
-                </label>
-                <select
-                  value={linkedOrder.orderStatus}
-                  onChange={(e) => {
-                    updateOrderAndTransactionStatus(
-                      linkedOrder.id,
-                      e.target.value as OrderStatus,
-                      linkedOrder.paymentStatus
-                    );
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                >
-                  <option value="Pending">Pending</option>
-                  <option value="Processing">Processing</option>
-                  <option value="Shipped">Shipped</option>
-                  <option value="Delivered">Delivered</option>
-                  <option value="Cancelled">Cancelled</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Payment Status
-                </label>
-                <select
-                  value={linkedOrder.paymentStatus}
-                  onChange={(e) => {
-                    const nextPay = e.target.value as PaymentStatus;
-                    updateOrderAndTransactionStatus(
-                      linkedOrder.id,
-                      linkedOrder.orderStatus,
-                      nextPay
-                    );
-                    setSelectedTxn((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            status:
-                              nextPay === 'Paid'
-                                ? 'Completed'
-                                : nextPay === 'Refunded'
-                                ? 'Refunded'
-                                : 'Pending',
-                          }
-                        : null
-                    );
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                >
-                  <option value="Pending">Pending / Not Yet Verified</option>
-                  <option value="Paid">Paid / Verified by Admin</option>
-                  <option value="Refunded">Refunded</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <div className="flex flex-wrap gap-3 justify-between items-center text-xs text-slate-500"><span>{source !== 'live' && mockLoading ? 'Loading historical transactions…' : formatNumber(filtered.length)+' matching transactions · '+sourceName(source)}</span><span>{formatNumber(mockRows.length)} mock records available</span></div>
     </div>
-  );
+    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs sm:text-sm">
+          <thead className="bg-slate-50 text-[11px] uppercase text-slate-500"><tr>{['Transaction ID','Customer','Date','Products','Qty','Amount','Payment method','Status','Details'].map(h=><th className="px-4 py-3 whitespace-nowrap" key={h}>{h}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {current.map(t=><React.Fragment key={ledgerKey(t)}>
+              <tr className="hover:bg-slate-50/70">
+                <td className="px-4 py-3"><span className={'rounded-full px-2 py-1 text-[10px] font-bold '+(t.source==='mock'?'bg-amber-50 text-amber-800':'bg-emerald-50 text-emerald-700')}>{sourceName(t.source)}</span><p className="mt-1 font-mono text-xs font-semibold break-all">{t.id}</p></td>
+                <td className="px-4 py-3 font-semibold text-slate-800">{t.customerName}</td>
+                <td className="px-4 py-3 whitespace-nowrap text-slate-500">{t.date}</td>
+                <td className="px-4 py-3 max-w-[220px] truncate" title={t.productSummary}>{t.productSummary}</td>
+                <td className="px-4 py-3">{t.quantity ?? '—'}</td><td className="px-4 py-3 font-bold whitespace-nowrap">{fmt(t.amount)}</td>
+                <td className="px-4 py-3 text-slate-600">{t.paymentMethod}</td>
+                <td className="px-4 py-3"><span className={'rounded-full px-2.5 py-1 text-[11px] font-bold '+statusClass(t.status)}>{t.status}</span></td>
+                <td className="px-4 py-3 text-right"><button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold hover:border-emerald-400 hover:text-emerald-700 whitespace-nowrap" aria-expanded={expanded===ledgerKey(t)} onClick={()=>setExpanded(v=>v===ledgerKey(t)?null:ledgerKey(t))}><Eye className="w-3.5 h-3.5"/>{expanded===ledgerKey(t)?'Hide':'View'}</button></td>
+              </tr>
+              {expanded===ledgerKey(t)&&<tr><td colSpan={9}>{orderDetails(t)}</td></tr>}
+            </React.Fragment>)}
+          </tbody>
+        </table>
+      </div>
+      {!current.length && <p className="py-10 text-center text-sm text-slate-500">{mockLoading&&source!=='live'?'Loading transactions…':'No matching transactions.'}</p>}
+      <div className="flex items-center justify-between gap-3 border-t border-slate-100 p-4 text-xs text-slate-500">
+        <span>{filtered.length?currentPage*pageSize+1:0}–{Math.min((currentPage+1)*pageSize,filtered.length)} of {formatNumber(filtered.length)}</span>
+        <div className="flex gap-2"><button className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={currentPage===0} onClick={()=>{setPage(currentPage-1);setExpanded(null);}}>Previous</button><button className="rounded-lg border px-3 py-2 disabled:opacity-40" disabled={currentPage>=maxPage} onClick={()=>{setPage(currentPage+1);setExpanded(null);}}>Next</button></div>
+      </div>
+    </div>
+  </div>;
 };
 
 // ==================== SCREEN 12: INVENTORY MANAGEMENT ====================

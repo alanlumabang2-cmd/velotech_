@@ -4,6 +4,7 @@ import { useStore } from '../../context/StoreContext';
 import { ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId } from '../../types';
 import { supabase } from '../../lib/supabase';
+import { fetchMockTransactions } from '../../lib/mockTransactions';
 import { exportToCsv, formatCurrency, formatNumber } from '../../utils/format';
 
 type Line = { product: string; org: string; value: number; quantity: number };
@@ -16,7 +17,6 @@ type Product = { id: string; organization: string; stock: number; restock_level:
 type Live = { rows: Row[]; products: Product[]; customers: { id: string; favorite_organization: string }[]; events: Event[] };
 type Slice = { label: string; value: number };
 type Drill = { type: 'month' | 'product' | 'method' | 'status' | 'customer'; value: string };
-type Demo = { id: string; transaction_date: string; organization: string; customer_label: string; product_label: string; payment_method: string; status: string; amount: number };
 type Tx = { id: string; order_id: string; customer_id: string; customer_name: string; organizations: string[]; product_summary: string; total_quantity: number; txn_date: string; payment_method: string; status: string; amount: number };
 type Order = { id: string; order_status: string; payment_status: string; created_at: string };
 type Item = { order_id: string; product_name: string; organization: string; quantity: number; unit_price: number };
@@ -109,7 +109,7 @@ function Payment({ data,format,onClick,selected }: {data:Slice[];format:(n:numbe
       <text x="60" y="58" textAnchor="middle" fontSize="10" fill="#64748b">Revenue</text><text x="60" y="72" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0f172a">{sum?data.length+' methods':'No sales'}</text>
     </svg><Bars data={data} format={format} onClick={onClick} selected={selected}/></div>;
 }
-export const AdminDashboard: React.FC = () => {
+export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analyticsOnly = false }) => {
   const { selectedOrg,setSelectedOrg,adminSettings,setScreen }=useStore();
   const [source,setSource]=useState<DataSource>('live');
   const [live,setLive]=useState<Live>(EMPTY);
@@ -130,10 +130,10 @@ export const AdminDashboard: React.FC = () => {
   const fmt=(n:number)=>formatCurrency(n,adminSettings.currency);
   const compact=(n:number)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:adminSettings.currency,notation:'compact',maximumFractionDigits:1}).format(adminSettings.currency==='USD'?n/56:n);
   useEffect(()=>{let active=true;setLoading(true);setError('');setDemoError('');
-    Promise.allSettled([loadLive(),readAll<Demo>('bi_historical_transactions','id,transaction_date,organization,customer_label,product_label,payment_method,status,amount')]).then(([l,d])=>{
+    Promise.allSettled([loadLive(),fetchMockTransactions()]).then(([l,d])=>{
       if(!active)return;
       if(l.status==='fulfilled')setLive(l.value);else {setLive(EMPTY);setError(String(l.reason));}
-      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_label,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:0}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
+      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_code,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:0}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
       else {setDemo([]);setDemoError(String(d.reason));}
       setLoading(false);
     });return()=>{active=false;};},[refresh]);
@@ -177,7 +177,7 @@ export const AdminDashboard: React.FC = () => {
   const recent=[...liveRows].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,5);
   const currentRows=drilled.slice(page*12,(page+1)*12);
   return <div className="space-y-6 pb-8">
-    <header className="flex flex-wrap justify-between gap-3 items-center"><div><p className="text-xs uppercase tracking-widest font-bold text-emerald-700">VeloTech analytics</p><h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard</h1><p className="text-sm text-slate-500 mt-1">Sales, transactions and operational performance</p></div><button onClick={()=>setScreen('admin-reports')} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white flex gap-2 items-center"><TrendingUp size={16}/> BI Reports <ArrowUpRight size={14}/></button></header>
+    {!analyticsOnly && <header className="flex flex-wrap justify-between gap-3 items-center"><div><p className="text-xs uppercase tracking-widest font-bold text-emerald-700">VeloTech analytics</p><h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard</h1><p className="text-sm text-slate-500 mt-1">Sales, transactions and operational performance</p></div><button onClick={()=>setScreen('admin-reports')} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white flex gap-2 items-center"><TrendingUp size={16}/> BI Reports <ArrowUpRight size={14}/></button></header>}
     <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4"><div><div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-bold text-slate-900">Unified Sales Analytics</h2><span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Read-only</span></div><p className="mt-1 text-sm text-slate-500">{source==='live'?'Actual customer transactions.':source==='mock'?'Synthetic historical transactions (2022–2026). Not actual sales.':'Live and synthetic historical transactions. Includes demo data.'}</p></div><div className="flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-slate-600">Data source<select className={field} value={source} onChange={e=>changeSource(e.target.value as DataSource)}><option value="live">Live</option><option value="mock">Mock</option><option value="combined">Combined</option></select></label><button className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold" disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15}/>{loading?'Loading…':'Refresh'}</button><button className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={exportRows} disabled={loading||!!sourceError}><Download size={15}/> Export CSV</button></div></div>
       {sourceError&&<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{sourceError}{source==='combined'?' Combined results require both datasets.':''}</p>}
@@ -209,7 +209,7 @@ export const AdminDashboard: React.FC = () => {
         <div className="flex items-center justify-between gap-2 mt-3 text-xs text-slate-500"><span>{drilled.length?1+page*12:0}–{Math.min(drilled.length,(page+1)*12)} of {drilled.length}</span><div className="flex gap-2"><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={(page+1)*12>=drilled.length} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
       </div>
     </section>
-    <section className="space-y-4"><div><h2 className="text-lg font-bold text-slate-900">Live Store Snapshot</h2><p className="text-xs text-slate-500">Operational records only · independent of historical filters</p></div>
+    {!analyticsOnly && <section className="space-y-4"><div><h2 className="text-lg font-bold text-slate-900">Live Store Snapshot</h2><p className="text-xs text-slate-500">Operational records only · independent of historical filters</p></div>
       {error&&<p className="text-sm text-rose-700">Live store data unavailable: {error}</p>}
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
        {([{label:'Products',value:formatNumber(liveProducts.length),note:'Catalog SKUs',icon:Package,screen:'admin-products'},{label:'Customers',value:formatNumber(selectedOrg==='all'?live.customers.length:new Set([...liveRows.map(r=>r.customerId),...live.customers.filter(c=>c.favorite_organization===selectedOrg).map(c=>c.id)]).size),note:'Customer accounts',icon:Users,screen:'admin-customers'},{label:'Transactions',value:formatNumber(liveRows.length),note:'All operational statuses',icon:Receipt,screen:'admin-transactions'},{label:'Total sales',value:fmt(liveSales),note:'Completed transactions',icon:ShoppingBag,screen:'admin-transactions'},{label:'Inventory units',value:formatNumber(liveProducts.reduce((s,p)=>s+Number(p.stock),0)),note:'Available stock',icon:Package,screen:'admin-inventory'},{label:'Low stock',value:formatNumber(low),note:'Active SKUs needing reorder',icon:AlertTriangle,screen:'admin-inventory'},{label:'Average transaction',value:fmt(liveCompleted.length?liveSales/liveCompleted.length:0),note:'Completed transactions',icon:TrendingUp,screen:'admin-transactions'}] as const).map(k=><button key={k.label} onClick={()=>setScreen(k.screen)} className={panel+' text-left hover:border-emerald-500'}><k.icon size={20} className="text-emerald-700 mb-2"/><p className="text-xs uppercase font-semibold text-slate-500">{k.label}</p><p className="text-xl font-extrabold tabular-nums break-words">{k.value}</p><p className="text-xs text-slate-500">{k.note}</p></button>)}
@@ -217,6 +217,6 @@ export const AdminDashboard: React.FC = () => {
       <article className={panel}><h3 className="font-bold flex items-center gap-2 mb-1"><Activity size={18} className="text-emerald-600"/> System Activity</h3><p className="text-xs text-slate-500 mb-3">Recorded admin notifications · last 7 days · all organizations</p><Bars data={activity} format={formatNumber} onClick={v=>setActivityDay(v===activityDay?'':v)} selected={activityDay}/></article>
       <article className={panel}><div className="flex justify-between mb-3"><h3 className="font-bold">Recent Live Transactions</h3><button onClick={()=>setScreen('admin-transactions')} className="text-sm font-semibold text-emerald-700">View all</button></div><div className="divide-y divide-slate-100">{recent.length?recent.map(r=><div key={r.id} className="flex justify-between gap-3 items-center py-3"><div><strong className="text-sm">{r.customer}</strong><p className="text-xs text-slate-500">{r.date} · {r.lines.map(l=>l.product).join(', ')}</p></div><div className="text-right shrink-0"><p className="font-bold text-sm">{fmt(r.amount)}</p><Status value={r.status}/></div></div>):<p className="text-sm text-slate-500">No live transactions.</p>}</div></article>
       <article className={panel}><div className="flex justify-between"><h3 className="font-bold">Recent Activity Log</h3>{activityDay&&<button className="text-xs text-emerald-700" onClick={()=>setActivityDay('')}>Clear {activityDay}</button>}</div><p className="text-xs text-slate-500 mb-3">Latest recorded admin notifications; not a complete inventory audit trail.</p><div className="divide-y divide-slate-100">{events.filter(e=>!activityDay||eventDate(e.date)===activityDay).slice(0,12).map(e=><div className="py-3 flex gap-3" key={e.id}><Activity size={16} className="mt-1 shrink-0 text-emerald-600"/><div><p className="text-sm font-semibold">{e.title}</p><p className="text-xs text-slate-600">{e.message}</p><p className="text-xs text-slate-400">{stamp(e.date)}</p></div></div>)}{!events.some(e=>!activityDay||eventDate(e.date)===activityDay)&&<p className="text-sm text-slate-500 py-3">No recorded activity for this selection.</p>}</div></article>
-    </section>
+    </section>}
   </div>;
 };
