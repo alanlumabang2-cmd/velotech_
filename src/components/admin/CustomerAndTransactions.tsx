@@ -299,9 +299,10 @@ export const TransactionManagementScreen: React.FC = () => {
     const isMock = t.source === 'mock';
     const isWalletPayment=!!o&&['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(o.paymentMethod);
     const cancelledWallet=!!o&&o.orderStatus==='Cancelled'&&isWalletPayment;
-    const paymentLocked=!!o&&o.orderStatus==='Cancelled'&&!isWalletPayment;
+    const delivered=!!o&&o.orderStatus==='Delivered';
+    const paymentLocked=delivered||(!!o&&o.orderStatus==='Cancelled'&&!isWalletPayment);
     const walletRefunded=isWalletPayment&&o?.paymentStatus==='Refunded';
-    const paymentLabel=o?.paymentStatus==='Paid'&&isWalletPayment?'Paid / Not Refunded':o?.paymentStatus==='Pending'?'Pending / Not Yet Verified':o?.paymentStatus;
+    const paymentLabel=o?.paymentStatus==='Paid'&&isWalletPayment&&!delivered?'Paid / Not Refunded':o?.paymentStatus==='Pending'?'Pending / Not Yet Verified':o?.paymentStatus;
     return <div className="grid xl:grid-cols-[1fr_1.2fr] gap-5 p-4 sm:p-5 bg-slate-50">
       <section className="min-w-0 space-y-3">
         <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">Order and customer details</h3>
@@ -326,11 +327,11 @@ export const TransactionManagementScreen: React.FC = () => {
           </label>
           <label className="text-xs font-semibold text-slate-700">Payment status
             <select className={'rounded-xl border px-3 py-2 text-sm block w-full mt-1 focus:outline-none focus:ring-2 '+(paymentLocked?'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500':walletRefunded?'border-rose-300 bg-rose-50 text-rose-800 font-semibold focus:ring-rose-400 cursor-pointer':'border-slate-200 bg-white text-slate-800 focus:ring-emerald-400')+' disabled:cursor-not-allowed disabled:opacity-70'} value={o.paymentStatus} disabled={paymentLocked||!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
-              {(!cancelledWallet||o.paymentStatus==='Pending')&&<option value="Pending" disabled={cancelledWallet}>Pending / Not Yet Verified</option>}
-              <option value="Paid">{isWalletPayment?'Paid / Not Refunded':'Paid / Verified by Admin'}</option>
-              <option value="Refunded">Refunded</option>
+              {!delivered&&(!cancelledWallet||o.paymentStatus==='Pending')&&<option value="Pending" disabled={cancelledWallet}>Pending / Not Yet Verified</option>}
+              <option value="Paid">{delivered?'Paid':isWalletPayment?'Paid / Not Refunded':'Paid / Verified by Admin'}</option>
+              {!delivered&&<option value="Refunded">Refunded</option>}
             </select>
-            {paymentLocked?<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled Cash on Delivery order — payment status locked.</span>:cancelledWallet&&<span className={'mt-1 block text-xs '+(walletRefunded?'font-medium text-rose-700':'text-slate-500')}>{walletRefunded?'Refunded — payment status remains editable.':'Select Paid / Not Refunded or Refunded after verifying payment.'}</span>}
+            {delivered?<span className="mt-1 block text-xs font-medium text-emerald-700">Delivered order — automatically Paid; payment status locked.</span>:paymentLocked?<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled Cash on Delivery order — payment status locked.</span>:cancelledWallet&&<span className={'mt-1 block text-xs '+(walletRefunded?'font-medium text-rose-700':'text-slate-500')}>{walletRefunded?'Refunded — payment status remains editable.':'Select Paid / Not Refunded or Refunded after verifying payment.'}</span>}
           </label>
         </div>}
       </section>
