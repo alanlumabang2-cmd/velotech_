@@ -7,7 +7,10 @@ import { supabase } from '../../lib/supabase';
 import { exportToCsv, formatCurrency, formatNumber } from '../../utils/format';
 
 type Line = { product: string; org: string; value: number; quantity: number };
-type Row = { id: string; date: string; customer: string; customerId: string; method: string; status: string; amount: number; lines: Line[] };
+type DataSource = 'live' | 'mock' | 'combined';
+const sourceLabel: Record<DataSource, string> = { live: 'Live', mock: 'Mock', combined: 'Combined' };
+type Row = { source: Exclude<DataSource, 'combined'>; id: string; date: string; customer: string; customerId: string; method: string; status: string; amount: number; lines: Line[] };
+const customerKey = (row: Row) => row.source + ':' + row.customerId;
 type Event = { id: string; title: string; message: string; date: string };
 type Product = { id: string; organization: string; stock: number; restock_level: number; status: string };
 type Live = { rows: Row[]; products: Product[]; customers: { id: string; favorite_organization: string }[]; events: Event[] };
@@ -66,7 +69,7 @@ async function loadLive(): Promise<Live> {
     const lines = list.length ? list.map(i => ({ product:i.product_name, org:i.organization,
       value: subtotal ? amount * Number(i.unit_price)*Number(i.quantity)/subtotal : amount/list.length,
       quantity:Number(i.quantity) })) : [{product:t.product_summary || 'Unassigned product',org:t.organizations?.length===1?t.organizations[0]:'',value:amount,quantity:Number(t.total_quantity)}];
-    return { id:t.id,date:dateKey(t.txn_date),customer:t.customer_name,customerId:t.customer_id,method:method(t.payment_method),
+    return { source:'live' as const,id:t.id,date:dateKey(t.txn_date),customer:t.customer_name,customerId:t.customer_id,method:method(t.payment_method),
       status:o?.order_status==='Cancelled'?'Cancelled':o?.payment_status==='Refunded'?'Refunded':t.status,amount,lines };
   });
   const events: Event[] = notifications.map(n => ({ id:n.id,title:n.title,message:n.message,date:n.created_at }));
@@ -108,7 +111,7 @@ function Payment({ data,format,onClick,selected }: {data:Slice[];format:(n:numbe
 }
 export const AdminDashboard: React.FC = () => {
   const { selectedOrg,setSelectedOrg,adminSettings,setScreen }=useStore();
-  const [source,setSource]=useState<'live'|'demo'>('live');
+  const [source,setSource]=useState<DataSource>('live');
   const [live,setLive]=useState<Live>(EMPTY);
   const [demo,setDemo]=useState<Row[]>([]);
   const [loading,setLoading]=useState(true);
@@ -130,12 +133,13 @@ export const AdminDashboard: React.FC = () => {
     Promise.allSettled([loadLive(),readAll<Demo>('bi_historical_transactions','id,transaction_date,organization,customer_label,product_label,payment_method,status,amount')]).then(([l,d])=>{
       if(!active)return;
       if(l.status==='fulfilled')setLive(l.value);else {setLive(EMPTY);setError(String(l.reason));}
-      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_label,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:0}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
+      if(d.status==='fulfilled') {setDemo(d.value.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_label,method:r.payment_method,status:r.status,amount:Number(r.amount),lines:[{product:r.product_label,org:r.organization,value:Number(r.amount),quantity:0}]})));if(!d.value.length)setDemoError('No historical records were returned. Verify administrator access.');}
       else {setDemo([]);setDemoError(String(d.reason));}
       setLoading(false);
     });return()=>{active=false;};},[refresh]);
-  const changeSource=(s:'live'|'demo')=>{setSource(s);setFrom('');setTo('');setProduct('');setStatus('');setPayment('');setDrill(null);setPage(0);};
-  const raw=source==='live'?live.rows:demo;
+  const changeSource=(s:DataSource)=>{setSource(s);setFrom('');setTo('');setProduct('');setStatus('');setPayment('');setDrill(null);setPage(0);};
+  const sourceError=source==='live'?error:source==='mock'?demoError:[error?'Live: '+error:'',demoError?'Mock: '+demoError:''].filter(Boolean).join(' · ');
+  const raw=useMemo(()=>source==='live'?live.rows:source==='mock'?demo:sourceError?[]:[...live.rows,...demo],[source,live.rows,demo,sourceError]);
   const productOptions=useMemo(()=>[...new Set(raw.flatMap(r=>r.lines.filter(l=>selectedOrg==='all'||l.org===selectedOrg).map(l=>l.product)))].sort(),[raw,selectedOrg]);
   const filtered=useMemo(()=>raw.flatMap(r=>{
     if ((from&&r.date<from)||(to&&r.date>to)||(status&&r.status!==status)||(payment&&r.method!==payment))return [];
@@ -156,12 +160,12 @@ export const AdminDashboard: React.FC = () => {
   const productRevenue=useMemo(()=>{const m=new Map<string,number>();completed.forEach(r=>r.lines.forEach(l=>m.set(l.product,(m.get(l.product)??0)+l.value)));return [...m.entries()].map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value).slice(0,8);},[completed]);
   const payments=group(completed,r=>r.method,r=>r.amount).sort((a,b)=>b.value-a.value);
   const statuses=['Completed','Pending','Cancelled','Refunded'].map(label=>({label,value:filtered.filter(r=>r.status===label).length}));
-  const top=group(completed,r=>r.customerId,r=>r.amount).sort((a,b)=>b.value-a.value).slice(0,8);
-  const drilled=filtered.filter(r=>!drill|| (drill.type==='month'?r.date.startsWith(drill.value):drill.type==='product'?r.lines.some(l=>l.product===drill.value):drill.type==='method'?r.method===drill.value:drill.type==='customer'?r.customerId===drill.value:r.status===drill.value)).map(r=>{if(drill?.type!=='product')return r;const lines=r.lines.filter(l=>l.product===drill.value);return {...r,lines,amount:lines.reduce((sum,l)=>sum+l.value,0)};});
+  const top=group(completed,customerKey,r=>r.amount).sort((a,b)=>b.value-a.value).slice(0,8);
+  const drilled=filtered.filter(r=>!drill|| (drill.type==='month'?r.date.startsWith(drill.value):drill.type==='product'?r.lines.some(l=>l.product===drill.value):drill.type==='method'?r.method===drill.value:drill.type==='customer'?customerKey(r)===drill.value:r.status===drill.value)).map(r=>{if(drill?.type!=='product')return r;const lines=r.lines.filter(l=>l.product===drill.value);return {...r,lines,amount:lines.reduce((sum,l)=>sum+l.value,0)};});
   const choose=(type:Drill['type'],value:string)=>{setDrill({type,value});setPage(0);tableRef.current?.scrollIntoView({behavior:'smooth',block:'start'});};
   const clear=()=>{setDrill(null);setPage(0);};
   useEffect(()=>{setPage(0);setDrill(null);},[from,to,selectedOrg,product,status,payment]);
-  const exportRows=()=>exportToCsv('velotech-'+source+'-transactions.csv',['Source','Transaction ID','Date','Customer','Products','Payment method','Status','Amount (PHP)'],drilled.map(r=>[source==='live'?'Live':'Synthetic demo',safe(r.id),r.date,safe(r.customer),safe(r.lines.map(l=>l.product).join('; ')),safe(r.method),r.status,Number(r.amount.toFixed(2))]));
+  const exportRows=()=>exportToCsv('velotech-'+source+'-transactions.csv',['Source','Transaction ID','Date','Customer','Products','Payment method','Status','Amount (PHP)'],drilled.map(r=>[r.source==='live'?'Live':'Mock (synthetic demo)',safe(r.id),r.date,safe(r.customer),safe(r.lines.map(l=>l.product).join('; ')),safe(r.method),r.status,Number(r.amount.toFixed(2))]));
   const liveProducts=live.products.filter(p=>selectedOrg==='all'||p.organization===selectedOrg);
   const liveRows=live.rows.filter(r=>selectedOrg==='all'||r.lines.some(l=>l.org===selectedOrg)).map(r=>selectedOrg==='all'?r:{...r,amount:r.lines.filter(l=>l.org===selectedOrg).reduce((s,l)=>s+l.value,0)});
   const liveCompleted=liveRows.filter(r=>r.status==='Completed');
@@ -175,9 +179,9 @@ export const AdminDashboard: React.FC = () => {
   return <div className="space-y-6 pb-8">
     <header className="flex flex-wrap justify-between gap-3 items-center"><div><p className="text-xs uppercase tracking-widest font-bold text-emerald-700">VeloTech analytics</p><h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Dashboard</h1><p className="text-sm text-slate-500 mt-1">Sales, transactions and operational performance</p></div><button onClick={()=>setScreen('admin-reports')} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white flex gap-2 items-center"><TrendingUp size={16}/> BI Reports <ArrowUpRight size={14}/></button></header>
     <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4"><div><h2 className="text-lg font-bold text-slate-900">Unified Sales Analytics</h2><p className="text-sm text-slate-500">Read-only analysis — no changes to orders, payments or inventory.</p></div><div className="flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-slate-600">Data source<select className={field} value={source} onChange={e=>changeSource(e.target.value as 'live'|'demo')}><option value="live">Live operations</option><option value="demo">Synthetic demo · 2022–2026</option></select></label><button className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold" disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15}/>{loading?'Loading…':'Refresh'}</button><button className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={exportRows} disabled={loading||!!(source==='live'?error:demoError)}><Download size={15}/> Export CSV</button></div></div>
-      {source==='demo'&&<div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Synthetic demo data.</strong> Not real customer orders; amounts are not added to live sales or inventory. Product and customer names are fictional labels.</div>}
-      {(source==='live'?error:demoError)&&<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{source==='live'?error:demoError}</p>}
+      <div className="flex flex-wrap items-end justify-between gap-4"><div><h2 className="text-lg font-bold text-slate-900">Unified Sales Analytics</h2><p className="text-sm text-slate-500">Read-only analysis — no changes to orders, payments or inventory.</p></div><div className="flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-slate-600">Data source<select className={field} value={source} onChange={e=>changeSource(e.target.value as DataSource)}><option value="live">Live</option><option value="mock">Mock</option><option value="combined">Combined</option></select></label><button className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold" disabled={loading} onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={15}/>{loading?'Loading…':'Refresh'}</button><button className="flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" onClick={exportRows} disabled={loading||!!sourceError}><Download size={15}/> Export CSV</button></div></div>
+      {source!=='live'&&<div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>{source==='mock'?'Mock · Synthetic data (2022–2026).':'Combined · Live + synthetic demo data.'}</strong> {source==='mock'?'Mock transactions are not real customer orders. Product and customer names are fictional labels.':'Totals include artificial revenue and customers for demonstration only.'} No changes to actual orders, payments, inventory or operational sales.</div>}
+      {sourceError&&<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{sourceError}{source==='combined'?' Combined results require both datasets.':''}</p>}
       <div className="grid grid-cols-2 xl:grid-cols-6 gap-3">
         <label className="text-xs font-semibold text-slate-600">From<input className={field} type="date" value={from} max={to||undefined} onChange={e=>setFrom(e.target.value)}/></label>
         <label className="text-xs font-semibold text-slate-600">To<input className={field} type="date" value={to} min={from||undefined} onChange={e=>setTo(e.target.value)}/></label>
@@ -186,11 +190,11 @@ export const AdminDashboard: React.FC = () => {
         <label className="text-xs font-semibold text-slate-600">Status<select className={field} value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{statuses.map(s=><option key={s.label}>{s.label}</option>)}</select></label>
         <label className="text-xs font-semibold text-slate-600">Payment<select className={field} value={payment} onChange={e=>setPayment(e.target.value)}><option value="">All methods</option>{[...new Set(raw.map(r=>r.method))].sort().map(m=><option key={m}>{m}</option>)}</select></label>
       </div>
-      <p className="text-xs text-slate-500 text-right">{loading?'Loading data…':formatNumber(filtered.length)+' matching transactions · '+(source==='live'?'Live':'Synthetic demo')}</p>
+      <p className="text-xs text-slate-500 text-right">{loading?'Loading data…':formatNumber(filtered.length)+' matching transactions · '+sourceLabel[source]+(source==='combined'?' ('+formatNumber(filtered.filter(r=>r.source==='live').length)+' live + '+formatNumber(filtered.filter(r=>r.source==='mock').length)+' mock)':'')}</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <Metric label="Recognized revenue" value={fmt(revenue)} note="Completed transactions only"/>
+        <Metric label={source==='live'?'Recognized revenue':source==='mock'?'Mock revenue':'Combined revenue'} value={fmt(revenue)} note="Completed transactions only"/>
         <Metric label="Transactions" value={formatNumber(filtered.length)} note="All matching statuses"/>
-        <Metric label="Unique customers" value={formatNumber(new Set(filtered.map(r=>r.customerId)).size)} note="Within selected data"/>
+        <Metric label="Unique customers" value={formatNumber(new Set(filtered.map(customerKey)).size)} note="Within selected data"/>
         <Metric label="Average transaction value" value={fmt(avg)} note="Completed transactions only"/>
       </div>
       <div className="grid xl:grid-cols-2 gap-4">
@@ -198,11 +202,11 @@ export const AdminDashboard: React.FC = () => {
         <article className={panel}><h3 className="font-bold mb-4">Revenue by Product · Top 8</h3><Bars data={productRevenue} format={fmt} onClick={v=>choose('product',v)} selected={drill?.type==='product'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Revenue by Payment Method</h3><Payment data={payments} format={fmt} onClick={v=>choose('method',v)} selected={drill?.type==='method'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Transactions by Status</h3><Bars data={statuses} format={formatNumber} onClick={v=>choose('status',v)} selected={drill?.type==='status'?drill.value:undefined}/></article>
-        <article className={panel}><h3 className="font-bold mb-4">Top Customers by Revenue</h3><div className="divide-y divide-slate-100">{top.length?top.map(t=><button className="flex w-full items-center justify-between gap-3 py-3 text-left text-sm hover:text-emerald-700" key={t.label} onClick={()=>choose('customer',t.label)}><span>{completed.find(r=>r.customerId===t.label)?.customer}<span className="block text-xs text-slate-500">{completed.filter(r=>r.customerId===t.label).length} completed</span></span><strong>{fmt(t.value)}</strong></button>):<p className="text-sm text-slate-500">No completed transactions.</p>}</div></article>
+        <article className={panel}><h3 className="font-bold mb-4">Top Customers by Revenue</h3><div className="divide-y divide-slate-100">{top.length?top.map(t=><button className="flex w-full items-center justify-between gap-3 py-3 text-left text-sm hover:text-emerald-700" key={t.label} onClick={()=>choose('customer',t.label)}><span>{completed.find(r=>customerKey(r)===t.label)?.customer}<span className="block text-xs text-slate-500">{completed.filter(r=>customerKey(r)===t.label).length} completed</span></span><strong>{fmt(t.value)}</strong></button>):<p className="text-sm text-slate-500">No completed transactions.</p>}</div></article>
       </div>
       <div ref={tableRef} className={panel+' scroll-mt-4'}>
-        <div className="flex flex-wrap justify-between gap-2 mb-3"><div><h3 className="font-bold">Transaction Drill-down</h3><p className="text-xs text-slate-500">{drill?'Filtered by '+drill.type+': '+(drill.type==='customer'?(filtered.find(r=>r.customerId===drill.value)?.customer??drill.value):drill.value):'Latest matching transactions'} · {formatNumber(drilled.length)} rows · {fmt(total(drilled))} completed revenue</p></div>{drill&&<button onClick={clear} className="text-sm font-semibold text-emerald-700">Clear selection</button>}</div>
-        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Source','Transaction ID','Date','Customer','Products','Payment','Amount','Status'].map(h=><th key={h} className="px-3 py-2 whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{currentRows.map(r=><tr key={r.id}><td className="px-3 py-3 text-xs font-bold text-emerald-700">{source==='live'?'Live':'Synthetic'}</td><td className="px-3 py-3 text-xs font-mono">{r.id}</td><td className="px-3 py-3 whitespace-nowrap">{r.date}</td><td className="px-3 py-3">{r.customer}</td><td className="px-3 py-3 min-w-36">{r.lines.map(l=>l.product).join(', ')}</td><td className="px-3 py-3">{r.method}</td><td className="px-3 py-3 whitespace-nowrap font-semibold">{fmt(r.amount)}</td><td className="px-3 py-3"><Status value={r.status}/></td></tr>)}</tbody></table>{!currentRows.length&&<p className="py-8 text-center text-sm text-slate-500">{loading?'Loading…':'No matching transactions.'}</p>}</div>
+        <div className="flex flex-wrap justify-between gap-2 mb-3"><div><h3 className="font-bold">Transaction Drill-down</h3><p className="text-xs text-slate-500">{drill?'Filtered by '+drill.type+': '+(drill.type==='customer'?(filtered.find(r=>customerKey(r)===drill.value)?.customer??drill.value):drill.value):'Latest matching transactions'} · {formatNumber(drilled.length)} rows · {fmt(total(drilled))} completed revenue</p></div>{drill&&<button onClick={clear} className="text-sm font-semibold text-emerald-700">Clear selection</button>}</div>
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr>{['Source','Transaction ID','Date','Customer','Products','Payment','Amount','Status'].map(h=><th key={h} className="px-3 py-2 whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{currentRows.map(r=><tr key={r.source+':'+r.id}><td className="px-3 py-3 text-xs font-bold"><span className={'inline-flex rounded px-2 py-1 '+(r.source==='live'?'bg-emerald-50 text-emerald-700':'bg-amber-50 text-amber-800')}>{sourceLabel[r.source]}</span></td><td className="px-3 py-3 text-xs font-mono">{r.id}</td><td className="px-3 py-3 whitespace-nowrap">{r.date}</td><td className="px-3 py-3">{r.customer}</td><td className="px-3 py-3 min-w-36">{r.lines.map(l=>l.product).join(', ')}</td><td className="px-3 py-3">{r.method}</td><td className="px-3 py-3 whitespace-nowrap font-semibold">{fmt(r.amount)}</td><td className="px-3 py-3"><Status value={r.status}/></td></tr>)}</tbody></table>{!currentRows.length&&<p className="py-8 text-center text-sm text-slate-500">{loading?'Loading…':'No matching transactions.'}</p>}</div>
         <div className="flex items-center justify-between gap-2 mt-3 text-xs text-slate-500"><span>{drilled.length?1+page*12:0}–{Math.min(drilled.length,(page+1)*12)} of {drilled.length}</span><div className="flex gap-2"><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="rounded border px-3 py-1.5 disabled:opacity-40" disabled={(page+1)*12>=drilled.length} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
       </div>
     </section>
