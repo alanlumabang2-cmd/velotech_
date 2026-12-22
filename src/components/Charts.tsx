@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { formatCurrency } from '../utils/format';
 
 export interface BarDatum {
+  key?: string;
   label: string;
   value: number;
   secondaryValue?: number;
@@ -17,6 +18,7 @@ interface BarChartProps {
   secondaryColor?: string;
   primaryLabel?: string;
   secondaryLabel?: string;
+  onSelect?: (datum: BarDatum) => void;
 }
 
 export const InteractiveBarChart: React.FC<BarChartProps> = ({
@@ -28,6 +30,7 @@ export const InteractiveBarChart: React.FC<BarChartProps> = ({
   secondaryColor = '#3b82f6',
   primaryLabel = 'Sales',
   secondaryLabel = 'Target',
+  onSelect,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const maxVal = Math.max(
@@ -36,6 +39,7 @@ export const InteractiveBarChart: React.FC<BarChartProps> = ({
   );
 
   const fmt = (v: number) => (isCurrency ? formatCurrency(v, currency) : v.toLocaleString());
+  if (!data.length) return <p className="py-16 text-center text-sm text-slate-500">No matching records.</p>;
 
   return (
     <div className="w-full">
@@ -62,16 +66,23 @@ export const InteractiveBarChart: React.FC<BarChartProps> = ({
 
         <div className="relative z-10 flex-1 sm:pl-14 h-full flex items-end justify-around gap-1.5 sm:gap-3">
           {data.map((item, idx) => {
-            const pct = Math.max(4, (item.value / maxVal) * 100);
+            const pct = Math.max(onSelect ? 0 : 4, (item.value / maxVal) * 100);
             const secPct =
               item.secondaryValue !== undefined
-                ? Math.max(4, (item.secondaryValue / maxVal) * 100)
+                ? Math.max(onSelect ? 0 : 4, (item.secondaryValue / maxVal) * 100)
                 : null;
             const isHovered = hoveredIdx === idx;
             return (
               <div
-                key={item.label}
-                className="flex-1 flex flex-col items-center h-full justify-end group relative cursor-pointer"
+                key={item.key ?? item.label}
+                className="flex-1 min-w-0 flex flex-col items-center h-full justify-end group relative cursor-pointer rounded outline-emerald-600"
+                role={onSelect ? 'button' : undefined}
+                tabIndex={onSelect ? 0 : undefined}
+                aria-label={onSelect ? item.label + ': ' + primaryLabel + ' ' + fmt(item.value) + (item.secondaryValue !== undefined ? ', ' + secondaryLabel + ' ' + fmt(item.secondaryValue) : '') + '. View transactions' : undefined}
+                onClick={onSelect ? () => onSelect(item) : undefined}
+                onKeyDown={onSelect ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(item); } } : undefined}
+                onFocus={() => setHoveredIdx(idx)}
+                onBlur={() => setHoveredIdx(null)}
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
               >
@@ -107,7 +118,7 @@ export const InteractiveBarChart: React.FC<BarChartProps> = ({
                     />
                   )}
                 </div>
-                <span className="text-[11px] font-medium text-slate-500 truncate max-w-full pt-1">
+                <span className={'text-[11px] font-medium text-slate-500 max-w-full pt-1 '+(onSelect?'text-center break-words leading-tight':'truncate')}>
                   {item.label}
                 </span>
               </div>
@@ -130,9 +141,11 @@ export const InteractiveAreaChart: React.FC<{
   color?: string;
   currency?: 'USD' | 'PHP';
   isCurrency?: boolean;
-}> = ({ data, height = 220, color = '#00a381', currency = 'PHP', isCurrency = true }) => {
+  onSelect?: (datum: LineDatum) => void;
+}> = ({ data, height = 220, color = '#00a381', currency = 'PHP', isCurrency = true, onSelect }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  if (data.length === 0) return null;
+  const gradientId = useId();
+  if (data.length === 0) return <p className="py-16 text-center text-sm text-slate-500">No matching records.</p>;
 
   const width = 640;
   const padX = 76;
@@ -164,9 +177,9 @@ export const InteractiveAreaChart: React.FC<{
 
   return (
     <div className="relative w-full">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible" role={onSelect?'group':undefined} aria-label={onSelect?'Monthly revenue. Select a month to inspect transactions.':undefined}>
         <defs>
-          <linearGradient id="etechAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
             <stop offset="100%" stopColor={color} stopOpacity="0.02" />
           </linearGradient>
@@ -189,16 +202,24 @@ export const InteractiveAreaChart: React.FC<{
           );
         })}
 
-        <path d={areaPath} fill="url(#etechAreaGrad)" />
+        <path d={areaPath} fill={`url(#${gradientId})`} />
         <path d={linePath} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
 
         {pts.map((p, idx) => (
           <g
             key={p.label}
-            className="cursor-pointer"
+            className="cursor-pointer outline-emerald-600"
+            role={onSelect?'button':undefined}
+            tabIndex={onSelect?0:undefined}
+            aria-label={onSelect?p.label+': '+(isCurrency?formatCurrency(p.value,currency):p.value.toLocaleString())+'. View transactions':undefined}
+            onClick={onSelect?()=>onSelect(p):undefined}
+            onKeyDown={onSelect?e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(p);}}:undefined}
+            onFocus={()=>setHoverIdx(idx)}
+            onBlur={()=>setHoverIdx(null)}
             onMouseEnter={() => setHoverIdx(idx)}
             onMouseLeave={() => setHoverIdx(null)}
           >
+            {onSelect&&<rect x={p.x-(data.length===1?innerW/2:innerW/(data.length-1)/2)} y={padY-8} width={data.length===1?innerW:innerW/(data.length-1)} height={innerH+16} fill="transparent"/>}
             <circle cx={p.x} cy={p.y} r={hoverIdx === idx ? 5 : data.length > 24 ? 2 : 4} fill="#fff" stroke={color} strokeWidth="2.5" />
             {(yearOnly ? idx === 0 || yearOf(p.label) !== yearOf(pts[idx - 1].label) : idx % labelEvery === 0) && <text
               x={p.x}
@@ -212,7 +233,7 @@ export const InteractiveAreaChart: React.FC<{
         ))}
 
         {hoverIdx !== null && pts[hoverIdx] && (
-          <g transform={`translate(${Math.min(width - 200, Math.max(0, pts[hoverIdx].x - 95))}, ${Math.max(4, pts[hoverIdx].y - 42)})`}>
+          <g pointerEvents="none" transform={`translate(${Math.min(width - 200, Math.max(0, pts[hoverIdx].x - 95))}, ${Math.max(4, pts[hoverIdx].y - 42)})`}>
             <rect width="195" height="32" rx="8" fill="#0f172a" />
             <text x="97.5" y="20" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="600">
               {pts[hoverIdx].label}:{' '}
