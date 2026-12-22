@@ -239,6 +239,13 @@ export const TransactionManagementScreen: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [updatingOrder, setUpdatingOrder] = useState<string | null>(null);
+  const changeOrderStatus = async (orderId: string, orderStatus: OrderStatus, paymentStatus: PaymentStatus) => {
+    if (updatingOrder) return;
+    setUpdatingOrder(orderId);
+    try { await updateOrderAndTransactionStatus(orderId, orderStatus, paymentStatus); }
+    finally { setUpdatingOrder(null); }
+  };
   const [page, setPage] = useState(0);
   const pageSize = 20;
   const fmt = (n: number) => formatCurrency(n, adminSettings.currency);
@@ -306,12 +313,13 @@ export const TransactionManagementScreen: React.FC = () => {
         </dl>
         {!isMock && o && <div className="grid sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-white p-3">
           <label className="text-xs font-semibold text-slate-700">Order fulfillment status
-            <select className={ledgerField+' block w-full mt-1'} value={o.orderStatus} onChange={e=>updateOrderAndTransactionStatus(o.id,e.target.value as OrderStatus,o.paymentStatus)}>
-              {['Pending','Processing','Shipped','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}
+            <select className={ledgerField+' block w-full mt-1 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500'} value={o.orderStatus} disabled={o.orderStatus === 'Cancelled' || !!updatingOrder} onChange={e=>void changeOrderStatus(o.id,e.target.value as OrderStatus,o.paymentStatus)}>
+              {(o.orderStatus==='Cancelled'?['Cancelled']:['Pending','Processing','Shipped','Delivered','Cancelled']).map(s=><option key={s}>{s}</option>)}
             </select>
+            {o.orderStatus==='Cancelled'&&<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled order — fulfillment status locked.</span>}
           </label>
           <label className="text-xs font-semibold text-slate-700">Payment status
-            <select className={ledgerField+' block w-full mt-1'} value={o.paymentStatus} onChange={e=>updateOrderAndTransactionStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
+            <select className={ledgerField+' block w-full mt-1 disabled:opacity-60'} value={o.paymentStatus} disabled={!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
               <option value="Pending">Pending / Not Yet Verified</option><option value="Paid">Paid / Verified by Admin</option><option value="Refunded">Refunded</option>
             </select>
           </label>
