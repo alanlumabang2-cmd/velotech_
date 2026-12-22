@@ -503,13 +503,18 @@ export async function updateOrderStatusRemote(
   if (!supabase) return;
   const txnStatus =
     paymentStatus === 'Paid' ? 'Completed' : paymentStatus === 'Refunded' ? 'Refunded' : 'Pending';
-  await Promise.all([
-    supabase
-      .from('orders')
-      .update({ order_status: orderStatus, payment_status: paymentStatus })
-      .eq('id', orderId),
-    supabase.from('transactions').update({ status: txnStatus }).eq('order_id', orderId),
-  ]);
+  // Update the order first. If the database rejects a cancelled-order reopen,
+  // do not update its transaction or report a successful fulfillment change.
+  const { error: orderError } = await supabase
+    .from('orders')
+    .update({ order_status: orderStatus, payment_status: paymentStatus })
+    .eq('id', orderId)
+    .select('id')
+    .single();
+  if (orderError) throw new Error(orderError.message);
+  const { error: txnError } = await supabase.from('transactions')
+    .update({ status: txnStatus }).eq('order_id', orderId);
+  if (txnError) throw new Error(txnError.message);
 }
 
 export async function updateAdminSettingsRemote(settings: AdminSettings) {
