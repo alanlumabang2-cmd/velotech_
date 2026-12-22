@@ -105,17 +105,19 @@ function ProductBars({data,format,compact,onClick,selected}:ChartProps & {compac
 function Trend({data,format,exact,onClick,selected}:ChartProps & {exact:(n:number)=>string}) {
   const [hover,setHover]=useState('');
   if(!data.length)return emptyChart;
-  const w=Math.max(520,data.length*9+110), h=245,left=73,right=w-24,top=22,bottom=191;
+  const singleYear=data.every(d=>d.label.slice(0,4)===data[0].label.slice(0,4));
+  const w=Math.max(520,data.length*13+110), h=245,left=73,right=w-24,top=22,bottom=191;
   const max=Math.max(1,...data.map(d=>d.value));
   const step=(right-left)/Math.max(1,data.length-1);
   const x=(i:number)=>data.length===1?(left+right)/2:left+step*i;
   const y=(n:number)=>bottom-(bottom-top)*n/max;
-  const stride=Math.max(1,Math.ceil(data.length/6));
+  const stride=singleYear?1:Math.max(1,Math.ceil(data.length/9));
+  const monthLabel=(label:string)=>singleYear?new Date(label+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'short',timeZone:'UTC'}):label;
   const active=data.find(d=>d.label===hover);
-  return <><div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+exact(active.value):'Select a month to see transactions'}</div><div className="overflow-x-auto"><svg viewBox={'0 0 '+w+' '+h} style={{minWidth:470,width:'100%'}} role="group" aria-label="Monthly revenue; select a month to view transactions">
+  return <><div className="min-h-6 text-right text-xs text-slate-600" aria-live="polite">{active?active.label+' · '+exact(active.value):'Select a month to see transactions'}</div><div className="overflow-x-auto"><svg viewBox={'0 0 '+w+' '+h} style={{minWidth:singleYear?0:w,width:'100%'}} role="group" aria-label="Monthly revenue; select a month to view transactions">
     {[0,1,2,3,4].map(i=><g key={i}><line x1={left} x2={right} y1={y(max*i/4)} y2={y(max*i/4)} stroke="#e2e8f0" strokeDasharray="3 4"/><text x={left-9} y={y(max*i/4)+4} textAnchor="end" fill="#64748b" fontSize="11">{format(max*i/4)}</text></g>)}
     <polyline points={data.map((d,i)=>x(i)+','+y(d.value)).join(' ')} fill="none" stroke="#059669" strokeWidth="2.5" strokeLinejoin="round"/>
-    {data.map((d,i)=><g key={d.label} role="button" tabIndex={0} aria-label={d.label+' '+exact(d.value)+', view transactions'} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} className="cursor-pointer"><title>{d.label}: {exact(d.value)}</title><rect x={x(i)-Math.min(18,step/2)} y={top-7} width={Math.min(36,step)} height={bottom-top+16} fill="transparent"/><circle cx={x(i)} cy={y(d.value)} r={selected===d.label||hover===d.label?5:3.2} fill={selected===d.label||hover===d.label?'#047857':'white'} stroke="#059669" strokeWidth="2"/>{(i%stride===0||i===data.length-1)&& !(i===data.length-1 && i%stride!==0 && i%stride<stride/2) ? <text x={x(i)} y={bottom+22} textAnchor="middle" fontSize="11" fill="#64748b">{d.label}</text>:null}</g>)}
+    {data.map((d,i)=><g key={d.label} role="button" tabIndex={0} aria-label={d.label+' '+exact(d.value)+', view transactions'} aria-pressed={selected===d.label} onClick={()=>onClick(d.label)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick(d.label);}}} onFocus={()=>setHover(d.label)} onBlur={()=>setHover('')} onMouseEnter={()=>setHover(d.label)} onMouseLeave={()=>setHover('')} className="cursor-pointer"><title>{d.label}: {exact(d.value)}</title><rect x={x(i)-Math.min(18,step/2)} y={top-7} width={Math.min(36,step)} height={bottom-top+16} fill="transparent"/><circle cx={x(i)} cy={y(d.value)} r={selected===d.label||hover===d.label?5:3.2} fill={selected===d.label||hover===d.label?'#047857':'white'} stroke="#059669" strokeWidth="2"/>{(i%stride===0||i===data.length-1)&& !(i===data.length-1 && i%stride!==0 && i%stride<stride/2) ? <text x={x(i)} y={bottom+22} textAnchor="middle" fontSize="11" fill="#64748b">{monthLabel(d.label)}</text>:null}</g>)}
   </svg></div></>;
 }
 function VerticalBars({data,format,onClick,selected,shortDate=false}:ChartProps & {shortDate?:boolean}) {
@@ -183,6 +185,7 @@ function DrillTransactions({rows,title,source,fmt,product,onClose,onExport}:{row
 export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analyticsOnly = false }) => {
   const { selectedOrg,setSelectedOrg,adminSettings,setScreen }=useStore();
   const [source,setSource]=useState<DataSource>('live');
+  const [trendYear,setTrendYear]=useState('');
   const [live,setLive]=useState<Live>(EMPTY);
   const [demo,setDemo]=useState<Row[]>([]);
   const [loading,setLoading]=useState(true);
@@ -208,7 +211,7 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
       else {setDemo([]);setDemoError(String(d.reason));}
       setLoading(false);
     });return()=>{active=false;};},[refresh]);
-  const changeSource=(s:DataSource)=>{setSource(s);setFrom('');setTo('');setProduct('');setStatus('');setPayment('');setDrill(null);setPage(0);};
+  const changeSource=(s:DataSource)=>{setSource(s);setTrendYear('');setFrom('');setTo('');setProduct('');setStatus('');setPayment('');setDrill(null);setPage(0);};
   const sourceError=source==='live'?error:source==='mock'?demoError:[error?'Live: '+error:'',demoError?'Mock: '+demoError:''].filter(Boolean).join(' · ');
   const raw=useMemo(()=>source==='live'?live.rows:source==='mock'?demo:sourceError?[]:[...live.rows,...demo],[source,live.rows,demo,sourceError]);
   const productOptions=useMemo(()=>[...new Set(raw.flatMap(r=>r.lines.filter(l=>selectedOrg==='all'||l.org===selectedOrg).map(l=>l.product)))].sort(),[raw,selectedOrg]);
@@ -221,13 +224,24 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
   const revenue=total(filtered),completed=filtered.filter(r=>r.status==='Completed');
   const avg=completed.length?revenue/completed.length:0;
   const monthly=useMemo(()=>{
+    if(loading||sourceError)return [];
     const m=new Map(group(filtered,r=>r.date.slice(0,7),r=>r.status==='Completed'?r.amount:0).map(x=>[x.label,x.value]));
-    const keys=[...m.keys()].sort();
-    if(!keys.length)return [];
-    const start=from?from.slice(0,7):keys[0],end=to?to.slice(0,7):keys[keys.length-1];
+    // Use the dataset's calendar years, rather than only months with matching sales.
+    // Date and other filters still constrain the transactions and recognized revenue.
+    const keys=[...new Set(raw.map(r=>r.date.slice(0,7)))].sort();
+    const currentYear=manilaToday().slice(0,4);
+    const firstYear=keys.length?keys[0].slice(0,4):currentYear;
+    const lastYear=keys.length?keys[keys.length-1].slice(0,4):currentYear;
+    const baseStart=(source==='mock'||firstYear<currentYear?firstYear:currentYear)+'-01';
+    const baseEnd=(source==='mock'||lastYear>currentYear?lastYear:currentYear)+'-12';
+    const start=from?from.slice(0,7):to&&to.slice(0,7)<baseStart?to.slice(0,4)+'-01':baseStart;
+    const end=to?to.slice(0,7):from&&from.slice(0,7)>baseEnd?from.slice(0,4)+'-12':baseEnd;
     let cursor=new Date(start+'-01T00:00:00Z');const out:Slice[]=[];
-    while(cursor.toISOString().slice(0,7)<=end&&out.length<600){const label=cursor.toISOString().slice(0,7);out.push({label,value:m.get(label)??0});cursor.setUTCMonth(cursor.getUTCMonth()+1);}return out;
-  },[filtered,from,to]);
+    while(!Number.isNaN(cursor.valueOf())&&cursor.toISOString().slice(0,7)<=end&&out.length<600){const label=cursor.toISOString().slice(0,7);out.push({label,value:m.get(label)??0});cursor.setUTCMonth(cursor.getUTCMonth()+1);}return out;
+  },[filtered,raw,from,to,source,loading,sourceError]);
+  const trendYears=[...new Set(monthly.map(m=>m.label.slice(0,4)))];
+  const visibleTrendYear=trendYears.includes(trendYear)?trendYear:'';
+  const visibleMonths=visibleTrendYear?monthly.filter(m=>m.label.startsWith(visibleTrendYear+'-')):monthly;
   const productRevenue=useMemo(()=>{const m=new Map<string,number>();completed.forEach(r=>r.lines.forEach(l=>m.set(l.product,(m.get(l.product)??0)+l.value)));return [...m.entries()].map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value).slice(0,8);},[completed]);
   const payments=group(completed,r=>r.method,r=>r.amount).sort((a,b)=>b.value-a.value);
   const statuses=['Completed','Pending','Cancelled','Refunded'].map(label=>({label,value:filtered.filter(r=>r.status===label).length}));
@@ -278,7 +292,16 @@ export const AdminDashboard: React.FC<{ analyticsOnly?: boolean }> = ({ analytic
         <Metric label="Average transaction value" value={fmt(avg)} note="Completed transactions only"/>
       </div>
       <div className="grid xl:grid-cols-2 gap-4">
-        <article className={panel}><h3 className="font-bold mb-4">Monthly Revenue Trend</h3><Trend data={monthly} format={compact} exact={fmt} onClick={v=>choose('month',v)} selected={drill?.type==='month'?drill.value:undefined}/></article>
+        <article className={panel}>
+          <h3 className="font-bold mb-2">Monthly Revenue Trend</h3>
+          <p className="mb-3 text-xs text-slate-500">{sourceLabel[source]} data · calendar months with no matching revenue show {fmt(0)}.</p>
+          <div className="grid grid-cols-2 gap-2 mb-3">
+            <label className="text-xs font-semibold text-slate-600">View year<select className={field} value={visibleTrendYear} onChange={e=>{setTrendYear(e.target.value);setDrill(null);}} disabled={!trendYears.length}><option value="">All years</option>{trendYears.map(y=><option key={y} value={y}>{y}</option>)}</select></label>
+            <label className="text-xs font-semibold text-slate-600">View month<select className={field} value={drill?.type==='month'?drill.value:''} onChange={e=>{if(e.target.value)choose('month',e.target.value);}} disabled={!visibleMonths.length}><option value="">Select month</option>{visibleMonths.map(m=><option key={m.label} value={m.label}>{new Date(m.label+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}</option>)}</select></label>
+          </div>
+          {loading?<p className="py-16 text-center text-sm text-slate-500">Loading transactions…</p>:<Trend data={visibleMonths} format={compact} exact={fmt} onClick={v=>choose('month',v)} selected={drill?.type==='month'?drill.value:undefined}/>}
+          {source==='live'&&!loading&&!sourceError&&<p className="mt-2 text-xs text-slate-500">Live shows actual recorded transactions only. <button type="button" className="font-semibold text-emerald-700 underline hover:text-emerald-800" onClick={()=>changeSource('mock')}>Explore 2022–2026 demo history</button>.</p>}
+        </article>
         <article className={panel}><h3 className="font-bold mb-4">Revenue by Product · Top 8</h3><ProductBars data={productRevenue} format={fmt} compact={compact} onClick={v=>choose('product',v)} selected={drill?.type==='product'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Revenue by Payment Method</h3><Payment data={payments} format={fmt} onClick={v=>choose('method',v)} selected={drill?.type==='method'?drill.value:undefined}/></article>
         <article className={panel}><h3 className="font-bold mb-4">Transactions by Status</h3><VerticalBars data={statuses} format={formatNumber} onClick={v=>choose('status',v)} selected={drill?.type==='status'?drill.value:undefined}/></article>
