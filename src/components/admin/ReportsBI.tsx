@@ -7,7 +7,6 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { HISTORICAL_MONTHLY_SALES } from '../../data/initialDatabase';
 import { supabase } from '../../lib/supabase';
 import { ORG_MAP, ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId } from '../../types';
@@ -102,6 +101,7 @@ export const ReportsBIScreen: React.FC = () => {
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
       if (o.orderDate < dateFrom || o.orderDate > dateTo) return false;
+      if (o.orderStatus === 'Cancelled' || o.paymentStatus !== 'Paid') return false;
       if (selectedOrg !== 'all') {
         return o.items.some((it) => it.organization === selectedOrg);
       }
@@ -118,15 +118,7 @@ export const ReportsBIScreen: React.FC = () => {
   const orgPerformance = useMemo(() => {
     return ORGANIZATIONS.map((org) => {
       const orgProds = products.filter((p) => p.organization === org.id);
-      const histRev = historicalRows.filter((row) => row.organization === org.id).reduce((sum, row) => sum + row.revenue, 0);
-      const liveRev = orders.reduce(
-        (s, o) =>
-          s +
-          o.items
-            .filter((it) => it.organization === org.id)
-            .reduce((a, it) => a + it.unitPrice * it.quantity, 0),
-        0
-      );
+      const histRev = historicalRows.filter((row) => row.organization === org.id && row.month_start >= dateFrom.slice(0,7)+'-01' && row.month_start <= dateTo.slice(0,7)+'-31').reduce((sum, row) => sum + row.revenue, 0);
       const unitsSold = orgProds.reduce((s, p) => s + p.soldQuantity, 0);
       const stockUnits = orgProds.reduce((s, p) => s + p.stock, 0);
       const stockValue = orgProds.reduce((s, p) => s + p.stock * p.price, 0);
@@ -136,11 +128,10 @@ export const ReportsBIScreen: React.FC = () => {
         unitsSold,
         stockUnits,
         stockValue,
-        liveRevenue: liveRev,
-        totalRevenue: histRev + liveRev,
+        totalRevenue: histRev,
       };
     });
-  }, [products, orders, historicalRows]);
+  }, [products, historicalRows, dateFrom, dateTo]);
 
   // Daily Sales Aggregation
   const dailySeries = useMemo(() => {
@@ -159,17 +150,18 @@ export const ReportsBIScreen: React.FC = () => {
       .map(([date, value]) => ({ label: date.slice(5), fullDate: date, value }));
   }, [filteredOrders, selectedOrg]);
 
-  // Weekly Sales Aggregation (simulated 4-week breakdown + live week)
+  // Actual paid, non-cancelled orders, grouped by Monday.
   const weeklySeries = useMemo(() => {
-    const liveWeekTotal = filteredOrders.reduce((s, o) => s + o.total, 0);
-    return [
-      { label: 'Week 45 (Nov)', value: 795200, secondaryValue: 756000 },
-      { label: 'Week 46 (Nov)', value: 884800, secondaryValue: 812000 },
-      { label: 'Week 47 (Nov)', value: 957600, secondaryValue: 840000 },
-      { label: 'Week 48 (Nov)', value: 868000, secondaryValue: 868000 },
-      { label: 'Week 49 (Dec Live)', value: liveWeekTotal, secondaryValue: 896000 },
-    ];
-  }, [filteredOrders]);
+    const weeks = new Map<string, number>();
+    filteredOrders.forEach(o => {
+      const date = new Date(o.orderDate + 'T00:00:00Z');
+      date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+      const label = date.toISOString().slice(0,10);
+      const amount = selectedOrg === 'all' ? o.total : o.items.filter(i => i.organization === selectedOrg).reduce((sum,i)=>sum+i.unitPrice*i.quantity,0);
+      weeks.set(label, (weeks.get(label) ?? 0) + amount);
+    });
+    return Array.from(weeks.entries()).sort(([a],[b]) => a.localeCompare(b)).map(([label,value])=>({label,value}));
+  }, [filteredOrders, selectedOrg]);
 
   // Five-year monthly historical sales series (synthetic demo dataset).
   const filteredHistoricalRows = useMemo(
@@ -187,17 +179,9 @@ export const ReportsBIScreen: React.FC = () => {
       const month = row.month_start.slice(0, 7);
       grouped.set(month, (grouped.get(month) ?? 0) + row.revenue);
     });
-    if (grouped.size === 0) {
-      return HISTORICAL_MONTHLY_SALES.map((row) => ({
-        label: row.month,
-        value: selectedOrg === 'all'
-          ? row['mountain-bikes'] + row['bmx-bikes'] + row['bike-parts'] + row['cycling-accessories']
-          : row[selectedOrg],
-      }));
-    }
     return Array.from(grouped.entries()).sort(([a], [b]) => a.localeCompare(b))
       .map(([month, value]) => ({ label: month, value }));
-  }, [filteredHistoricalRows, selectedOrg]);
+  }, [filteredHistoricalRows]);
 
   const yearlyHistoricalSeries = useMemo(() => {
     const years = new Map<number, { revenue: number; target: number; units: number; orders: number }>();
@@ -248,7 +232,7 @@ export const ReportsBIScreen: React.FC = () => {
     } else if (activeReport === 'org-performance') {
       exportToCsv(
         filePrefix,
-        ['Organization', 'SKUs', 'Units Sold', 'Current Stock', '6-Month Revenue (PHP)'],
+        ['Organization', 'SKUs', 'Units Sold', 'Current Stock', 'Synthetic Revenue (PHP)'],
         orgPerformance.map((o) => [o.name, o.skuCount, o.unitsSold, o.stockUnits, o.totalRevenue])
       );
     } else if (activeReport === 'daily-sales') {
@@ -260,13 +244,13 @@ export const ReportsBIScreen: React.FC = () => {
     } else if (activeReport === 'weekly-sales') {
       exportToCsv(
         filePrefix,
-        ['Week', 'Actual Sales (PHP)', 'Target (PHP)'],
-        weeklySeries.map((w) => [w.label, w.value, w.secondaryValue])
+        ['Week starting', 'Paid Sales (PHP)'],
+        weeklySeries.map((w) => [w.label, w.value])
       );
     } else if (activeReport === 'monthly-sales') {
       exportToCsv(
         filePrefix,
-        ['Month', 'Sales (PHP)'],
+        ['Month', 'Synthetic Sales (PHP)'],
         monthlySeries.map((m) => [m.label, m.value])
       );
     } else if (activeReport === 'best-bicycles') {
@@ -318,7 +302,7 @@ export const ReportsBIScreen: React.FC = () => {
           t.amount,
           t.paymentMethod,
           t.date,
-          t.status,
+          orders.find(o => o.id === t.orderId)?.orderStatus === 'Cancelled' ? 'Cancelled' : t.status,
         ])
       );
     } else {
@@ -400,7 +384,7 @@ export const ReportsBIScreen: React.FC = () => {
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
-            <p className="text-xs text-slate-500 mb-3">60 months of historical revenue</p>
+            <p className="text-xs text-slate-500 mb-3">Synthetic monthly historical revenue</p>
             <InteractiveAreaChart data={monthlySeries} currency={cur} />
           </div>
         </div>
@@ -436,7 +420,7 @@ export const ReportsBIScreen: React.FC = () => {
               </p>
             </div>
             <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
-              Live Sync
+              Synthetic demo
             </span>
           </div>
           <InteractiveAreaChart data={monthlySeries} currency={cur} />
@@ -484,7 +468,7 @@ export const ReportsBIScreen: React.FC = () => {
           <div className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
               <h2 className="text-base font-bold text-slate-900 mb-1">
-                Organization Revenue Comparison (2022–2026)
+                Synthetic Organization Revenue (2022–2026)
               </h2>
               <p className="text-xs text-slate-500 mb-3">
                 Consolidated five-year revenue performance across all 4 product organizations
@@ -501,7 +485,7 @@ export const ReportsBIScreen: React.FC = () => {
 
             <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
               <h2 className="text-base font-bold text-slate-900 mb-3">
-                Revenue Share by Organization
+                Synthetic Revenue Share by Organization
               </h2>
               <InteractiveDonutChart
                 slices={orgPerformance.map((o) => ({
@@ -523,7 +507,7 @@ export const ReportsBIScreen: React.FC = () => {
                   <th className="px-4 py-3">Units Sold</th>
                   <th className="px-4 py-3">Stock on Hand</th>
                   <th className="px-4 py-3">Inventory Valuation</th>
-                  <th className="px-4 py-3">Total Revenue (2022–2026)</th>
+                  <th className="px-4 py-3">Synthetic Revenue (2022–2026)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -584,15 +568,14 @@ export const ReportsBIScreen: React.FC = () => {
       {activeReport === 'weekly-sales' && (
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900 mb-1">Weekly Sales vs Target Report</h2>
+            <h2 className="text-base font-bold text-slate-900 mb-1">Weekly Paid Sales Report</h2>
             <p className="text-xs text-slate-500 mb-3">
-              Weekly actual revenue compared against VeloTech sales targets
+              Paid non-cancelled orders, grouped by week
             </p>
             <InteractiveBarChart
               data={weeklySeries}
               currency={cur}
-              primaryLabel="Actual"
-              secondaryLabel="Target"
+              primaryLabel="Paid sales"
             />
           </div>
         </div>
@@ -602,7 +585,7 @@ export const ReportsBIScreen: React.FC = () => {
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
             <h2 className="text-base font-bold text-slate-900 mb-1">Monthly Sales Trend Report</h2>
-            <p className="text-xs text-slate-500 mb-3">Five-year revenue trajectory (Jan 2022 – Dec 2026)</p>
+            <p className="text-xs text-slate-500 mb-3">Synthetic five-year revenue trajectory (Jan 2022 – Dec 2026)</p>
             <InteractiveAreaChart data={monthlySeries} currency={cur} />
           </div>
         </div>
@@ -766,7 +749,7 @@ export const ReportsBIScreen: React.FC = () => {
                     <td className="px-4 py-2.5">{t.paymentMethod}</td>
                     <td className="px-4 py-2.5">{t.date}</td>
                     <td className="px-4 py-2.5 font-bold">{formatCurrency(t.amount, cur)}</td>
-                    <td className="px-4 py-2.5">{t.status}</td>
+                    <td className="px-4 py-2.5">{orders.find(o => o.id === t.orderId)?.orderStatus === 'Cancelled' ? 'Cancelled' : t.status}</td>
                   </tr>
                 ))}
               </tbody>
