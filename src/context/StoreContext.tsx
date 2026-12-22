@@ -1133,6 +1133,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Cancelled orders cannot change fulfillment status.', 'warning');
       return;
     }
+    if ((target.orderStatus==='Cancelled'||orderStatus==='Cancelled') &&
+        target.paymentStatus!==paymentStatus &&
+        !['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(target.paymentMethod)) {
+      showToast('Cancelled cash-on-delivery orders have locked payment status.', 'warning');
+      return;
+    }
     if (isSupabaseConfigured) {
       try {
         await updateOrderStatusRemote(orderId, orderStatus, paymentStatus);
