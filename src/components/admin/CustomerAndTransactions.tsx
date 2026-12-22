@@ -13,6 +13,7 @@ import { ORG_MAP } from '../../data/organizations';
 import { Customer, Order, OrderStatus, PaymentMethod, PaymentStatus, Transaction } from '../../types';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { fetchMockTransactions, MockTransaction } from '../../lib/mockTransactions';
+import { getLowStockVariants } from '../../utils/stockAlerts';
 
 // ==================== SCREEN 10: CUSTOMER MANAGEMENT ====================
 export const CustomerManagementScreen: React.FC = () => {
@@ -401,8 +402,9 @@ export const InventoryManagementScreen: React.FC = () => {
   const filtered = useMemo(() => {
     return products.filter((p) => {
       if (selectedOrg !== 'all' && p.organization !== selectedOrg) return false;
-      const isOut = p.stock <= 0;
-      const isLow = p.stock > 0 && p.stock <= p.restockLevel;
+      const variants=p.status==='Active'?getLowStockVariants(p):[];
+      const isOut=p.stock<=0||variants.some(v=>v.quantity===0);
+      const isLow=p.stock>0&&(p.stock<=p.restockLevel||variants.length>0);
       if (stockFilter === 'low' && !isLow) return false;
       if (stockFilter === 'out' && !isOut) return false;
       if (stockFilter === 'healthy' && (isOut || isLow)) return false;
@@ -419,9 +421,9 @@ export const InventoryManagementScreen: React.FC = () => {
     });
   }, [products, selectedOrg, stockFilter, search]);
 
-  const lowCount = products.filter(
-    (p) => (selectedOrg === 'all' || p.organization === selectedOrg) && p.stock <= p.restockLevel
-  ).length;
+  const alertProducts=products.filter(p=>p.status==='Active'&&(selectedOrg==='all'||p.organization===selectedOrg));
+  const lowCount=alertProducts.filter(p=>p.stock<=p.restockLevel||getLowStockVariants(p).length>0).length;
+  const lowVariantCount=alertProducts.reduce((sum,p)=>sum+getLowStockVariants(p).length,0);
 
   return (
     <div className="space-y-5">
@@ -435,7 +437,7 @@ export const InventoryManagementScreen: React.FC = () => {
         {lowCount > 0 && (
           <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
             <AlertTriangle className="w-4 h-4 text-amber-600" />
-            {lowCount} item(s) at or below restock threshold
+            {lowCount} products need attention · {lowVariantCount} low size/color variants
           </div>
         )}
       </div>
@@ -456,8 +458,8 @@ export const InventoryManagementScreen: React.FC = () => {
           className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white"
         >
           <option value="all">All Stock Levels</option>
-          <option value="low">Low Stock Warning</option>
-          <option value="out">Out of Stock</option>
+          <option value="low">Low Stock Warning (includes variants)</option>
+          <option value="out">Out of Stock (includes variants)</option>
           <option value="healthy">Healthy Stock</option>
         </select>
       </div>
@@ -479,8 +481,10 @@ export const InventoryManagementScreen: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((p) => {
-                const isOut = p.stock <= 0;
-                const isLow = p.stock > 0 && p.stock <= p.restockLevel;
+                const isOut=p.stock<=0;
+                const lowVariants=p.status==='Active'?getLowStockVariants(p):[];
+                const variantOut=lowVariants.some(v=>v.quantity===0);
+                const isLow=p.stock>0&&(p.stock<=p.restockLevel||lowVariants.length>0);
                 const orgMeta = ORG_MAP[p.organization];
                 const variantSizes = p.sizes.length ? p.sizes : ['Standard'];
                 const variantColors = p.colors.length ? p.colors : ['Default'];
@@ -505,9 +509,13 @@ export const InventoryManagementScreen: React.FC = () => {
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">
                           <AlertTriangle className="w-3 h-3" /> Out of Stock
                         </span>
+                      ) : variantOut ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-700">
+                          <AlertTriangle className="w-3 h-3" /> Variant Out of Stock
+                        </span>
                       ) : isLow ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
-                          <AlertTriangle className="w-3 h-3" /> Low Stock
+                          <AlertTriangle className="w-3 h-3" /> {lowVariants.length>0?'Low Size/Color Stock':'Low Stock'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
@@ -524,9 +532,12 @@ export const InventoryManagementScreen: React.FC = () => {
                           {variantSizes.flatMap((size) => variantColors.map((color) => {
                             const key = `${size}::${color}`;
                             const rowKey = `${p.id}::${key}`;
-                            const quantity = p.variantStock?.[key] ?? 0;
-                            return <div key={rowKey} className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 px-3 py-2 text-xs">
-                              <div className="min-w-0"><div className="font-bold text-slate-800">{size} / {color}</div><div className={quantity <= p.restockLevel ? 'text-amber-700 font-semibold' : 'text-slate-500'}>{quantity} available</div></div>
+                            const quantity = p.variantStock?.[key];
+                            const isTracked=typeof quantity==='number'&&Number.isFinite(quantity);
+                            const isVariantOut=isTracked&&quantity===0;
+                            const isVariantLow=isTracked&&quantity>0&&quantity<=p.restockLevel;
+                            return <div key={rowKey} className={'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs '+(isVariantOut?'border-rose-200 bg-rose-50':isVariantLow?'border-amber-200 bg-amber-50':'border-slate-100')}>
+                              <div className="min-w-0"><div className="font-bold text-slate-800">{size} / {color}</div><div className={isVariantOut?'text-rose-700 font-semibold':isVariantLow?'text-amber-700 font-semibold':'text-slate-500'}>{!isTracked?'Not tracked':isVariantOut?'Out of stock':isVariantLow?quantity+' available · Low stock':quantity+' available'}</div></div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <input type="number" min={1} aria-label={`Restock ${p.name} ${size} ${color}`} value={restockChoices[rowKey] ?? 5} onChange={(e) => setRestockChoices((prev) => ({ ...prev, [rowKey]: Math.max(1, Number(e.target.value) || 1) }))} className="w-14 px-2 py-1.5 rounded-lg border border-slate-200 text-center" />
                                 <button onClick={() => restockProduct(p.id, Math.max(1, restockChoices[rowKey] ?? 5), size, color)} className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Restock</button>
