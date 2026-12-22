@@ -4,12 +4,14 @@ import {
   Calendar,
   Download,
   Printer,
+  RefreshCw,
   TrendingUp,
 } from 'lucide-react';
-import { AdminDashboard } from './AdminDashboard';
+import { AdminDashboard, DrillTransactions } from './AdminDashboard';
 import { HistoricalAnalytics } from './HistoricalAnalytics';
 import { useStore } from '../../context/StoreContext';
 import { supabase } from '../../lib/supabase';
+import { fetchMockTransactions, MockTransaction } from '../../lib/mockTransactions';
 import { ORG_MAP, ORGANIZATIONS } from '../../data/organizations';
 import { OrganizationId } from '../../types';
 import { exportToCsv, formatCurrency, formatNumber } from '../../utils/format';
@@ -67,6 +69,7 @@ export const ReportsBIScreen: React.FC = () => {
     orders,
     transactions,
     selectedOrg,
+    setSelectedOrg,
     adminSettings,
     showToast,
   } = useStore();
@@ -75,32 +78,50 @@ export const ReportsBIScreen: React.FC = () => {
   const [dateFrom, setDateFrom] = useState('2022-01-01');
   const [dateTo, setDateTo] = useState('2026-12-31');
   const [historicalRows, setHistoricalRows] = useState<HistoricalSalesRow[]>([]);
+  const [historicalLoading,setHistoricalLoading]=useState(true);
+  const [historicalError,setHistoricalError]=useState('');
+  const [summaryTransactions,setSummaryTransactions]=useState<MockTransaction[]>([]);
+  const [summaryLoading,setSummaryLoading]=useState(true);
+  const [summaryError,setSummaryError]=useState('');
+  const [summaryRefresh,setSummaryRefresh]=useState(0);
+  const [summaryDrill,setSummaryDrill]=useState<{kind:'year'|'month'|'org';key:string}|null>(null);
 
   useEffect(() => {
-    if (!supabase) return;
     let active = true;
-    void supabase
-      .from('bi_historical_sales')
-      .select('month_start, organization, revenue, units_sold, order_count, target_revenue, dataset_source')
-      .gte('month_start', '2022-01-01')
-      .lte('month_start', '2026-12-31')
-      .order('month_start', { ascending: true })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) {
-          console.error('Unable to load the five-year BI dataset:', error.message);
-          return;
-        }
-        setHistoricalRows((data ?? []).map((row) => ({
-          ...row,
-          revenue: Number(row.revenue),
-          units_sold: Number(row.units_sold),
-          order_count: Number(row.order_count),
-          target_revenue: Number(row.target_revenue),
-        })) as HistoricalSalesRow[]);
-      });
-    return () => { active = false; };
-  }, []);
+    setHistoricalLoading(true);
+    setHistoricalError('');
+    const load=async()=>{
+      try{
+        if(!supabase)throw new Error('Supabase is not configured.');
+        const {data,error}=await supabase.from('bi_historical_sales')
+          .select('month_start, organization, revenue, units_sold, order_count, target_revenue, dataset_source')
+          .gte('month_start','2022-01-01').lte('month_start','2026-12-31')
+          .order('month_start',{ascending:true});
+        if(error)throw new Error(error.message);
+        if(!active)return;
+        const rows=(data??[]).map(row=>({...row,revenue:Number(row.revenue),units_sold:Number(row.units_sold),order_count:Number(row.order_count),target_revenue:Number(row.target_revenue)})) as HistoricalSalesRow[];
+        if(!rows.length)throw new Error('No historical sales targets returned. Verify administrator access.');
+        setHistoricalRows(rows);
+      }catch(error){if(active){setHistoricalRows([]);setHistoricalError(error instanceof Error?error.message:String(error));}}
+      finally{if(active)setHistoricalLoading(false);}
+    };
+    void load();
+    return()=>{active=false;};
+  },[summaryRefresh]);
+
+  useEffect(()=>{
+    if(activeReport!=='five-year-history')return;
+    let active=true;setSummaryLoading(true);setSummaryError('');
+    void fetchMockTransactions().then(rows=>{
+      if(!active)return;
+      setSummaryTransactions(rows);
+      if(!rows.length)setSummaryError('No mock transactions were returned. Verify administrator access.');
+    }).catch(error=>{if(active){setSummaryTransactions([]);setSummaryError(error instanceof Error?error.message:String(error));}})
+      .finally(()=>{if(active)setSummaryLoading(false);});
+    return()=>{active=false;};
+  },[activeReport,summaryRefresh]);
+
+  useEffect(()=>{setSummaryDrill(null);},[activeReport,dateFrom,dateTo,selectedOrg,summaryRefresh]);
 
   const cur = adminSettings.currency;
 
@@ -189,22 +210,60 @@ export const ReportsBIScreen: React.FC = () => {
       .map(([month, value]) => ({ label: month, value }));
   }, [filteredHistoricalRows]);
 
-  const yearlyHistoricalSeries = useMemo(() => {
-    const years = new Map<number, { revenue: number; target: number; units: number; orders: number }>();
-    filteredHistoricalRows.forEach((row) => {
-      const year = Number(row.month_start.slice(0, 4));
-      const current = years.get(year) ?? { revenue: 0, target: 0, units: 0, orders: 0 };
-      current.revenue += row.revenue;
-      current.target += row.target_revenue;
-      current.units += row.units_sold;
-      current.orders += row.order_count;
-      years.set(year, current);
+  // Use one consistent transaction-level dataset for summary revenue, counts,
+  // units and drill-downs. The separate monthly aggregate table supplies targets.
+  const invalidSummaryDates=!!(dateFrom&&dateTo&&dateFrom>dateTo);
+  const summaryReady=!summaryLoading&&!historicalLoading&&!summaryError&&!historicalError&&!invalidSummaryDates;
+  const filteredSummaryTransactions=useMemo(()=>summaryTransactions.filter(row=>
+    (!dateFrom||row.transaction_date>=dateFrom)&&(!dateTo||row.transaction_date<=dateTo)&&
+    (selectedOrg==='all'||row.organization===selectedOrg)
+  ),[summaryTransactions,dateFrom,dateTo,selectedOrg]);
+  const filteredSummaryTargets=useMemo(()=>historicalRows.filter(row=>
+    (!dateFrom||row.month_start>=dateFrom.slice(0,7)+'-01')&&
+    (!dateTo||row.month_start<=dateTo.slice(0,7)+'-01')&&
+    (selectedOrg==='all'||row.organization===selectedOrg)
+  ),[historicalRows,dateFrom,dateTo,selectedOrg]);
+  const summaryMonthlySeries=useMemo(()=>{
+    const grouped=new Map<string,number>();
+    filteredSummaryTargets.forEach(r=>grouped.set(r.month_start.slice(0,7),0));
+    filteredSummaryTransactions.forEach(r=>{
+      const key=r.transaction_date.slice(0,7);
+      grouped.set(key,(grouped.get(key)??0)+(r.status==='Completed'?r.amount:0));
     });
-    return Array.from(years.entries()).sort(([a], [b]) => a - b).map(([year, value]) => ({
-      label: String(year), value: value.revenue, secondaryValue: value.target,
-      units: value.units, orders: value.orders,
-    }));
-  }, [filteredHistoricalRows]);
+    return [...grouped.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([label,value])=>({label,value}));
+  },[filteredSummaryTargets,filteredSummaryTransactions]);
+  const yearlyHistoricalSeries=useMemo(()=>{
+    const years=new Map<string,{revenue:number;target:number;units:number;orders:number}>();
+    const get=(year:string)=>{
+      if(!years.has(year))years.set(year,{revenue:0,target:0,units:0,orders:0});
+      return years.get(year)!;
+    };
+    filteredSummaryTargets.forEach(r=>{get(r.month_start.slice(0,4)).target+=r.target_revenue;});
+    filteredSummaryTransactions.forEach(r=>{
+      const year=get(r.transaction_date.slice(0,4));
+      year.orders+=1;
+      if(r.status==='Completed'){year.revenue+=r.amount;year.units+=r.quantity;}
+    });
+    return [...years.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([label,year])=>({label,value:year.revenue,secondaryValue:year.target,units:year.units,orders:year.orders}));
+  },[filteredSummaryTargets,filteredSummaryTransactions]);
+  const summaryOrgSeries=useMemo(()=>ORGANIZATIONS.filter(org=>selectedOrg==='all'||org.id===selectedOrg).map(org=>({
+    key:org.id,label:org.shortName,color:org.accentColor,value:filteredSummaryTransactions.reduce((sum,r)=>sum+(r.organization===org.id&&r.status==='Completed'?r.amount:0),0),
+  })),[filteredSummaryTransactions,selectedOrg]);
+  const summaryDrilled=useMemo(()=>summaryDrill?filteredSummaryTransactions.filter(r=>
+    summaryDrill.kind==='org'?r.organization===summaryDrill.key:r.transaction_date.startsWith(summaryDrill.key)
+  ).sort((a,b)=>b.transaction_date.localeCompare(a.transaction_date)||a.id.localeCompare(b.id)):[],[filteredSummaryTransactions,summaryDrill]);
+  const openSummaryDrill=(kind:'year'|'month'|'org',key:string)=>{if(summaryReady)setSummaryDrill({kind,key});};
+  const summaryDrillTitle=summaryDrill?(
+    summaryDrill.kind==='org'?'Organization · '+(ORGANIZATIONS.find(o=>o.id===summaryDrill.key)?.name??summaryDrill.key):
+    summaryDrill.kind==='year'?'Year · '+summaryDrill.key:'Month · '+summaryDrill.key
+  ):'';
+  const exportSummarySelection=()=>{
+    if(!summaryDrill)return;
+    const safe=(value:string)=>/^\s*[=+\-@\t\r]/.test(value)?"'"+value:value;
+    exportToCsv('velotech-mock-summary-'+summaryDrill.key+'.csv',
+      ['Source','Transaction ID','Date','Customer ID','Customer','Organization','Product','Quantity','Payment','Status','Amount (PHP)','Recognized revenue (PHP)'],
+      summaryDrilled.map(r=>['Mock / synthetic demo',safe(r.id),r.transaction_date,safe(r.customer_code),safe(r.customer_label),r.organization,safe(r.product_label),r.quantity,r.payment_method,r.status,r.amount,r.status==='Completed'?r.amount:0]));
+  };
 
   const bestBicycles = useMemo(
     () =>
@@ -230,6 +289,7 @@ export const ReportsBIScreen: React.FC = () => {
   const handleExportCsv = () => {
     const filePrefix = `velotech-${activeReport}-${new Date().toISOString().slice(0, 10)}.csv`;
     if (activeReport === 'five-year-history') {
+      if(!summaryReady)return;
       exportToCsv(
         filePrefix,
         ['Year', 'Revenue (PHP)', 'Target Revenue (PHP)', 'Units Sold', 'Order Count', 'Dataset Type'],
@@ -366,7 +426,8 @@ export const ReportsBIScreen: React.FC = () => {
           </button>
           <button
             onClick={handleExportCsv}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+            disabled={activeReport==='five-year-history'&&!summaryReady}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Download className="w-3.5 h-3.5" /> Export Report (CSV)
           </button>
@@ -410,84 +471,79 @@ export const ReportsBIScreen: React.FC = () => {
       {/* Historical overview belongs only to the dedicated historical summary tab. */}
       {activeReport === 'five-year-history' && (
         <>
-          {/* Five-year historical dataset overview */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900">Five-Year Historical Sales Dataset</h2>
-                <p className="text-xs text-slate-500">January 2022 – December 2026 · Monthly records across all four organizations</p>
+                <p className="text-xs text-slate-500">January 2022 – December 2026 · {summaryReady?formatNumber(filteredSummaryTransactions.length)+' matching demo transactions':'Synthetic historical transactions'}</p>
               </div>
-              <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-[10px] font-bold">SIMULATED DEMO DATA</span>
-            </div>
-            <div className="grid lg:grid-cols-2 gap-5">
-              <div>
-                <h3 className="text-sm font-bold text-slate-800 mb-1">Annual Revenue vs Target</h3>
-                <p className="text-xs text-slate-500 mb-3">Yearly totals for the selected organization filter</p>
-                <InteractiveBarChart data={yearlyHistoricalSeries} currency={cur} primaryLabel="Revenue" secondaryLabel="Target" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
-                <p className="text-xs text-slate-500 mb-3">Synthetic monthly historical revenue</p>
-                <InteractiveAreaChart data={monthlySeries} currency={cur} />
+              <div className="flex flex-wrap items-end gap-2">
+                <span className="inline-flex items-center rounded-full bg-amber-50 text-amber-800 px-2.5 py-1 text-[10px] font-bold">SIMULATED DEMO DATA · READ ONLY</span>
+                <button type="button" onClick={()=>setSummaryRefresh(v=>v+1)} disabled={summaryLoading||historicalLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold disabled:opacity-50"><RefreshCw size={14}/> Refresh</button>
               </div>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-slate-100">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
-                  <tr><th className="px-3 py-2.5">Year</th><th className="px-3 py-2.5">Revenue</th><th className="px-3 py-2.5">Target</th><th className="px-3 py-2.5">Units Sold</th><th className="px-3 py-2.5">Orders</th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {yearlyHistoricalSeries.map((row) => (
-                    <tr key={row.label}>
-                      <td className="px-3 py-2.5 font-bold text-slate-800">{row.label}</td>
-                      <td className="px-3 py-2.5 font-semibold text-emerald-700">{formatCurrency(row.value, cur)}</td>
-                      <td className="px-3 py-2.5">{formatCurrency(row.secondaryValue ?? 0, cur)}</td>
-                      <td className="px-3 py-2.5">{formatNumber(row.units ?? 0)}</td>
-                      <td className="px-3 py-2.5">{formatNumber(row.orders ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-xs font-semibold text-slate-600">Organization<select value={selectedOrg} onChange={e=>setSelectedOrg(e.target.value as OrganizationId|'all')} className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="all">All organizations</option>{ORGANIZATIONS.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label>
+              <label className="text-xs font-semibold text-slate-600">Inspect month<select value="" onChange={e=>{if(e.target.value)openSummaryDrill('month',e.target.value);}} disabled={!summaryReady||!summaryMonthlySeries.length} className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm disabled:opacity-50"><option value="">Select a month</option>{summaryMonthlySeries.map(m=><option key={m.label} value={m.label}>{new Date(m.label+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'})}</option>)}</select></label>
+              <p className="text-xs text-slate-500 pb-2">Select a year, month, or organization on any chart to view its transactions.</p>
             </div>
-            <p className="text-[10px] text-slate-400">Historical values are generated for academic demonstration and BI testing. They are not verified VeloTech sales transactions.</p>
-          </div>
-
-          {/* Executive Sales Overview & Organization Comparison (Moved from Dashboard) */}
-          <div className="grid lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Sales Overview Trend (2022–2026)</h2>
-                  <p className="text-xs text-slate-500">
-                    Monthly sales trajectory {selectedOrg === 'all' ? 'across all 4 organizations' : `for ${ORG_MAP[selectedOrg].name}`}
-                  </p>
+            {(summaryLoading||historicalLoading)?<p className="py-12 text-center text-sm text-slate-500">Loading historical data…</p>:(summaryError||historicalError||invalidSummaryDates)?<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{invalidSummaryDates?'Start date must be before or equal to end date.':[summaryError,historicalError].filter(Boolean).join(' · ')}</p>:<>
+              <div className="grid lg:grid-cols-2 gap-5">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-800 mb-1">Annual Revenue vs Target</h3>
+                  <p className="text-xs text-slate-500 mb-3">Completed transaction revenue · click a year to see records</p>
+                  <InteractiveBarChart data={yearlyHistoricalSeries} currency={cur} primaryLabel="Revenue" secondaryLabel="Target" onSelect={d=>openSummaryDrill('year',d.label)} />
+                  <div className="mt-2 flex flex-wrap justify-center gap-4 text-xs text-slate-600"><span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-[#00a381]"/>Revenue</span><span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-[#3b82f6]"/>Target</span></div>
                 </div>
-                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">
-                  Synthetic demo
-                </span>
-              </div>
-              <InteractiveAreaChart data={monthlySeries} currency={cur} />
-            </div>
-
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Sales by Product Organization</h2>
-                  <p className="text-xs text-slate-500">Consolidated five-year comparison</p>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-800 mb-1">Monthly Revenue Trend</h3>
+                  <p className="text-xs text-slate-500 mb-3">Completed demo transaction revenue · click a month</p>
+                  <InteractiveAreaChart data={summaryMonthlySeries} currency={cur} onSelect={d=>openSummaryDrill('month',d.label)} />
                 </div>
               </div>
-              <InteractiveBarChart
-                data={orgPerformance.map((o) => ({
-                  label: o.shortName,
-                  value: o.totalRevenue,
-                  color: o.accentColor,
-                }))}
-                currency={cur}
-                primaryLabel="Org Sales"
-              />
-            </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-100">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                    <tr><th className="px-3 py-2.5">Year</th><th className="px-3 py-2.5">Revenue</th><th className="px-3 py-2.5">Target</th><th className="px-3 py-2.5">Units Sold</th><th className="px-3 py-2.5">Transactions</th><th className="px-3 py-2.5">Details</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {yearlyHistoricalSeries.map(row=>(
+                      <tr key={row.label} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 font-bold text-slate-800">{row.label}</td>
+                        <td className="px-3 py-2.5 font-semibold text-emerald-700">{formatCurrency(row.value,cur)}</td>
+                        <td className="px-3 py-2.5">{formatCurrency(row.secondaryValue,cur)}</td>
+                        <td className="px-3 py-2.5">{formatNumber(row.units)}</td>
+                        <td className="px-3 py-2.5">{formatNumber(row.orders)}</td>
+                        <td className="px-3 py-2.5"><button type="button" onClick={()=>openSummaryDrill('year',row.label)} className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-50">View</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-slate-200 bg-slate-50 font-bold">
+                    <tr><td className="px-3 py-2.5">Total</td><td className="px-3 py-2.5 text-emerald-700">{formatCurrency(yearlyHistoricalSeries.reduce((s,r)=>s+r.value,0),cur)}</td><td className="px-3 py-2.5">{formatCurrency(yearlyHistoricalSeries.reduce((s,r)=>s+r.secondaryValue,0),cur)}</td><td className="px-3 py-2.5">{formatNumber(yearlyHistoricalSeries.reduce((s,r)=>s+r.units,0))}</td><td className="px-3 py-2.5">{formatNumber(filteredSummaryTransactions.length)}</td><td/></tr>
+                  </tfoot>
+                </table>
+              </div>
+              {!filteredSummaryTransactions.length&&<p className="text-sm text-slate-500">No demo transactions match the selected date range and organization.</p>}
+              <p className="text-xs text-slate-500">Revenue and units include completed mock transactions only. Transaction counts include all statuses. Targets are synthetic monthly forecasts covering the selected calendar months, including any partial months. No changes to actual orders, revenue, payments, or inventory.</p>
+            </>}
           </div>
-
+          {summaryReady&&<div className="grid lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 min-w-0 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between mb-3 gap-2">
+                <div><h2 className="text-base font-bold text-slate-900">Sales Overview Trend (2022–2026)</h2><p className="text-xs text-slate-500">Monthly completed sales {selectedOrg==='all'?'across all organizations':`for ${ORG_MAP[selectedOrg].name}`} · select a month</p></div>
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700">Synthetic demo</span>
+              </div>
+              <InteractiveAreaChart data={summaryMonthlySeries} currency={cur} onSelect={d=>openSummaryDrill('month',d.label)} />
+            </div>
+            <div className="lg:col-span-5 min-w-0 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+              <h2 className="text-base font-bold text-slate-900 mb-1">Sales by Product Organization</h2>
+              <p className="text-xs text-slate-500 mb-3">Completed sales for the selected period · select an organization</p>
+              <InteractiveBarChart data={summaryOrgSeries} currency={cur} primaryLabel="Org Sales" onSelect={d=>openSummaryDrill('org',d.key??d.label)} />
+            </div>
+          </div>}
+          {summaryDrill&&summaryReady&&<DrillTransactions key={summaryDrill.kind+':'+summaryDrill.key}
+            rows={summaryDrilled.map(r=>({source:'mock' as const,id:r.id,date:r.transaction_date,customer:r.customer_label,customerId:r.customer_code,method:r.payment_method,status:r.status,amount:r.amount,lines:[{product:r.product_label,org:r.organization,value:r.amount,quantity:r.quantity}]}))}
+            title={summaryDrillTitle} source="mock" fmt={n=>formatCurrency(n,cur)} product={false} onClose={()=>setSummaryDrill(null)} onExport={exportSummarySelection}/>}
         </>
       )}
 
