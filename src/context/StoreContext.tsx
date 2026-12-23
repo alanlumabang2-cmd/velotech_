@@ -859,7 +859,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
-    const paymentStatus: PaymentStatus = payload.paymentMethod === 'Cash On Delivery' ? 'Pending' : 'Paid';
+    const walletCheckout = ['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(payload.paymentMethod);
+    const paymentStatus: PaymentStatus = 'Pending';
 
     const newOrder: Order = {
       id: orderId,
@@ -874,7 +875,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       total,
       paymentMethod: payload.paymentMethod,
       paymentStatus,
-      orderStatus: paymentStatus === 'Paid' ? 'Processing' : 'Pending',
+      recordedWalletPaymentStatus: walletCheckout ? 'Paid' : undefined,
+      orderStatus: walletCheckout ? 'Processing' : 'Pending',
       orderDate: today,
       createdAt: new Date().toISOString(),
     };
@@ -893,7 +895,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       amount: total,
       paymentMethod: payload.paymentMethod,
       date: today,
-      status: paymentStatus === 'Paid' ? 'Completed' : 'Pending',
+      status: 'Pending',
     };
 
     // Centralized DB Sync: Deduct stock & update soldQuantity
@@ -1093,7 +1095,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!target) throw new Error('Order not found.');
     if (!['Pending', 'Processing'].includes(target.orderStatus)) throw new Error('This order can no longer be cancelled. Please contact the store.');
     if (isSupabaseConfigured) await cancelCustomerOrderRemote(orderId);
-    setOrders((prev) => prev.map((o) => o.id === orderId ? { ...o, orderStatus: 'Cancelled' } : o));
+    setOrders((prev) => prev.map((o) => o.id === orderId ? {
+      ...o, orderStatus: 'Cancelled',
+      paymentStatus: o.paymentStatus === 'Pending' && ['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(o.paymentMethod)
+        ? o.recordedWalletPaymentStatus ?? o.paymentStatus : o.paymentStatus,
+    } : o));
     setProducts((prev) => prev.map((p) => {
       const restore = target.items.filter((it) => it.productId === p.id);
       if (!restore.length) return p;
@@ -1133,7 +1139,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Cancelled orders cannot change fulfillment status.', 'warning');
       return;
     }
-    if (target.orderStatus==='Delivered' && target.paymentStatus!==paymentStatus) {
+    if (target.orderStatus==='Delivered' && orderStatus==='Delivered' && target.paymentStatus!==paymentStatus) {
       showToast('Delivered orders have locked payment status.', 'warning');
       return;
     }
@@ -1143,25 +1149,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Cancelled cash-on-delivery orders have locked payment status.', 'warning');
       return;
     }
-    const effectivePaymentStatus: PaymentStatus=orderStatus==='Delivered'?'Paid':paymentStatus;
+    const isWallet = ['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(target.paymentMethod);
+    const inProgress = ['Pending','Processing','Shipped'].includes(orderStatus);
+    let recordedWalletPaymentStatus = isWallet && target.paymentStatus !== 'Pending' ? target.paymentStatus : target.recordedWalletPaymentStatus;
+    let effectivePaymentStatus: PaymentStatus = orderStatus === 'Delivered' ? 'Paid' : inProgress ? 'Pending' : paymentStatus;
+    if (isWallet && orderStatus === 'Cancelled' && target.orderStatus !== 'Cancelled' && effectivePaymentStatus === 'Pending' && recordedWalletPaymentStatus) {
+      effectivePaymentStatus = recordedWalletPaymentStatus;
+    }
+    if (isWallet && orderStatus === 'Cancelled' && effectivePaymentStatus !== 'Pending') recordedWalletPaymentStatus = effectivePaymentStatus;
     if (isSupabaseConfigured) {
       try {
-        await updateOrderStatusRemote(orderId, orderStatus, effectivePaymentStatus);
+        const saved = await updateOrderStatusRemote(orderId, orderStatus, effectivePaymentStatus);
+        if (saved) {
+          effectivePaymentStatus = saved.paymentStatus;
+          recordedWalletPaymentStatus = saved.recordedWalletPaymentStatus;
+        }
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Order status could not be updated.', 'warning');
         // Reconcile this order after a rejection, including a cancellation
         // submitted by the customer while an administrator had the page open.
         if (supabase) {
-          const { data } = await supabase.from('orders').select('order_status,payment_status').eq('id', orderId).maybeSingle();
+          const { data } = await supabase.from('orders').select('order_status,payment_status,recorded_wallet_payment_status').eq('id', orderId).maybeSingle();
           if (data) setOrders(prev => prev.map(o => o.id === orderId ? {
             ...o, orderStatus: data.order_status as OrderStatus, paymentStatus: data.payment_status as PaymentStatus,
+            recordedWalletPaymentStatus: data.recorded_wallet_payment_status ?? undefined,
           } : o));
         }
         return;
       }
     }
     setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus: effectivePaymentStatus } : o))
+      prev.map((o) => (o.id === orderId ? { ...o, orderStatus, paymentStatus: effectivePaymentStatus, recordedWalletPaymentStatus } : o))
     );
     setTransactions((prev) =>
       prev.map((t) =>

@@ -309,9 +309,11 @@ export const TransactionManagementScreen: React.FC = () => {
     const isWalletPayment=!!o&&['GCash','PayMaya','Go-Tyme','GCash / E-Wallet'].includes(o.paymentMethod);
     const cancelledWallet=!!o&&o.orderStatus==='Cancelled'&&isWalletPayment;
     const delivered=!!o&&o.orderStatus==='Delivered';
-    const paymentLocked=delivered||(!!o&&o.orderStatus==='Cancelled'&&!isWalletPayment);
-    const walletRefunded=isWalletPayment&&o?.paymentStatus==='Refunded';
-    const paymentLabel=o?.paymentStatus==='Paid'&&isWalletPayment&&!delivered?'Paid / Not Refunded':o?.paymentStatus==='Pending'?'Pending / Not Yet Verified':o?.paymentStatus;
+    const inProgress=!!o&&['Pending','Processing','Shipped'].includes(o.orderStatus);
+    const paymentLocked=delivered||inProgress||(!!o&&o.orderStatus==='Cancelled'&&!isWalletPayment);
+    const shownPaymentStatus: PaymentStatus | undefined = inProgress ? 'Pending' : delivered ? 'Paid' : o?.paymentStatus;
+    const walletRefunded=isWalletPayment&&shownPaymentStatus==='Refunded';
+    const paymentLabel=shownPaymentStatus==='Paid'&&isWalletPayment&&!delivered?'Paid / Not Refunded':shownPaymentStatus==='Pending'?'Pending':shownPaymentStatus;
     return <div id={detailId(t)} className="border-y border-emerald-100 bg-slate-50/90 px-4 py-5 sm:px-5">
       <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-5">
       <section className="min-w-0 space-y-3">
@@ -326,7 +328,7 @@ export const TransactionManagementScreen: React.FC = () => {
           <DetailField label="Customer address" value={customer?.address}/>
           <DetailField label="Delivery address" value={o?.deliveryAddress}/>
           <DetailField label="Payment method" value={t.paymentMethod}/>
-          <DetailField label="Payment status" value={o? <span className={walletRefunded?'inline-flex rounded-full px-2 py-1 font-bold bg-rose-100 text-rose-800':o.paymentStatus==='Paid'?'font-semibold text-emerald-700':''}>{paymentLabel}</span>:undefined}/>
+          <DetailField label="Payment status" value={o? <span className={walletRefunded?'inline-flex rounded-full px-2 py-1 font-bold bg-rose-100 text-rose-800':shownPaymentStatus==='Paid'?'font-semibold text-emerald-700':shownPaymentStatus==='Pending'?'font-semibold text-amber-700':''}>{paymentLabel}</span>:undefined}/>
           <DetailField label={isMock ? 'Transaction status' : 'Order status'} value={<span className={'inline-flex rounded-full px-2 py-1 text-xs font-semibold '+statusClass(isMock?t.status:o?.orderStatus==='Delivered'?'Completed':o?.orderStatus??t.status)}>{isMock?t.status:o?.orderStatus??'Not recorded'}</span>}/>
           <DetailField label={isMock?'Data source':'Transaction ID'} value={isMock?'Mock (synthetic, read-only)':<span className="font-mono text-xs break-all">{t.id}</span>}/>
         </dl>
@@ -338,12 +340,14 @@ export const TransactionManagementScreen: React.FC = () => {
             {o.orderStatus==='Cancelled'&&<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled order — fulfillment status locked.</span>}
           </label>
           <label className="text-xs font-semibold text-slate-700">Payment status
-            <select className={'rounded-xl border px-3 py-2 text-sm block w-full mt-1 focus:outline-none focus:ring-2 '+(paymentLocked?'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500':walletRefunded?'border-rose-300 bg-rose-50 text-rose-800 font-semibold focus:ring-rose-400 cursor-pointer':'border-slate-200 bg-white text-slate-800 focus:ring-emerald-400')+' disabled:cursor-not-allowed disabled:opacity-70'} value={o.paymentStatus} disabled={paymentLocked||!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
-              {!delivered&&(!cancelledWallet||o.paymentStatus==='Pending')&&<option value="Pending" disabled={cancelledWallet}>Pending / Not Yet Verified</option>}
-              <option value="Paid">{delivered?'Paid':isWalletPayment?'Paid / Not Refunded':'Paid / Verified by Admin'}</option>
-              {!delivered&&<option value="Refunded">Refunded</option>}
+            <select className={'rounded-xl border px-3 py-2 text-sm block w-full mt-1 focus:outline-none focus:ring-2 '+(paymentLocked?'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500':walletRefunded?'border-rose-300 bg-rose-50 text-rose-800 font-semibold focus:ring-rose-400 cursor-pointer':'border-slate-200 bg-white text-slate-800 focus:ring-emerald-400')+' disabled:cursor-not-allowed disabled:opacity-70'} value={shownPaymentStatus} disabled={paymentLocked||!!updatingOrder} onChange={e=>void changeOrderStatus(o.id,o.orderStatus,e.target.value as PaymentStatus)}>
+              {paymentLocked ? <option value={shownPaymentStatus}>{shownPaymentStatus}</option> : <>
+                {o.paymentStatus==='Pending'&&<option value="Pending" disabled>Pending</option>}
+                <option value="Paid">Paid / Not Refunded</option>
+                <option value="Refunded">Refunded</option>
+              </>}
             </select>
-            {delivered?<span className="mt-1 block text-xs font-medium text-emerald-700">Delivered order — automatically Paid; payment status locked.</span>:paymentLocked?<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled Cash on Delivery order — payment status locked.</span>:cancelledWallet&&<span className={'mt-1 block text-xs '+(walletRefunded?'font-medium text-rose-700':'text-slate-500')}>{walletRefunded?'Refunded — payment status remains editable.':'Select Paid / Not Refunded or Refunded after verifying payment.'}</span>}
+            {delivered?<span className="mt-1 block text-xs font-medium text-emerald-700">Delivered order — automatically Paid; payment status locked.</span>:inProgress?<span className="mt-1 block text-xs font-medium text-amber-700">Automatically Pending until delivered; payment status locked.</span>:paymentLocked?<span className="mt-1 block text-xs font-medium text-rose-700">Cancelled Cash on Delivery order — payment status locked.</span>:cancelledWallet&&<span className={'mt-1 block text-xs '+(walletRefunded?'font-medium text-rose-700':'text-slate-500')}>{walletRefunded?'Refunded — payment status remains editable.':'Select Paid / Not Refunded or Refunded after verifying payment.'}</span>}
           </label>
         </div>}
       </section>

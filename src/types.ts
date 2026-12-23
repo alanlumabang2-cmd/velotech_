@@ -109,6 +109,7 @@ export interface Order {
   total: number;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  recordedWalletPaymentStatus?: PaymentStatus;
   orderStatus: OrderStatus;
   orderDate: string; // YYYY-MM-DD
   createdAt: string;

@@ -95,6 +95,7 @@ export function mapOrderRow(row: any, items: OrderItem[]): Order {
     total: Number(row.total),
     paymentMethod: row.payment_method as PaymentMethod,
     paymentStatus: row.payment_status as PaymentStatus,
+    recordedWalletPaymentStatus: row.recorded_wallet_payment_status ?? undefined,
     orderStatus: row.order_status as OrderStatus,
     orderDate: row.order_date,
     createdAt: row.created_at,
@@ -507,7 +508,7 @@ export async function updateOrderStatusRemote(
     .from('orders')
     .update({ order_status: orderStatus, payment_status: paymentStatus })
     .eq('id', orderId)
-    .select('id,payment_status')
+    .select('id,payment_status,recorded_wallet_payment_status')
     .single();
   if (orderError) throw new Error(orderError.message);
   if (!updated) throw new Error('The updated order was not returned.');
@@ -515,6 +516,10 @@ export async function updateOrderStatusRemote(
   const { error: txnError } = await supabase.from('transactions')
     .update({ status: txnStatus }).eq('order_id', orderId).neq('status', txnStatus);
   if (txnError) throw new Error(txnError.message);
+  return {
+    paymentStatus: updated.payment_status as PaymentStatus,
+    recordedWalletPaymentStatus: (updated.recorded_wallet_payment_status ?? undefined) as PaymentStatus | undefined,
+  };
 }
 
 export async function updateAdminSettingsRemote(settings: AdminSettings) {
